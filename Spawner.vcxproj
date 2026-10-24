@@ -56,6 +56,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\GameSpeed.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\InGameChat.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\MPDebug.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\NetStress.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\NoCD.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.SelectionInfo.cpp" />

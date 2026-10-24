@@ -1,0 +1,214 @@
+/**
+*  yrpp-spawner
+*
+*  Copyright(C) 2026-present CnCNet
+*
+*  This program is free software: you can redistribute it and/or modify
+*  it under the terms of the GNU General Public License as published by
+*  the Free Software Foundation, either version 3 of the License, or
+*  (at your option) any later version.
+*
+*  This program is distributed in the hope that it will be useful,
+*  but WITHOUT ANY WARRANTY; without even the implied warranty of
+*  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+*  GNU General Public License for more details.
+*
+*  You should have received a copy of the GNU General Public License
+*  along with this program.If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// Dev-only network stress test. Gives the local player's units random orders through the click path
+// (TechnoClass::ClickedMission queues a MegaMission event), so they reach the other players like real
+// orders and a late one shows up as a desync. Driven by a [NetStress] section in spawn.ini:
+//   Interval=N   frames between order bursts (0 = off)
+//   Orders=N     units given the burst's order (default 8)
+//   Radius=N     cells a move order goes from the unit (default 12)
+//   Seed=N       seed for this player's choices, mixed with its house index
+//   EndFrame=F   send an exit at frame F, so both players stop at the same point
+//   DesyncFrame=F, DesyncHouse=N   house N draws one extra scenario random number at frame F (off unless set), which
+//                the sync CRC hashes: a control that a desync is detected and logged
+
+#include <Utilities/Macro.h>
+#include <Utilities/Debug.h>
+#include <Replay/ReplaySystem.h>
+#include <EventClass.h>
+#include <FootClass.h>
+#include <HouseClass.h>
+#include <MapClass.h>
+#include <ScenarioClass.h>
+#include <SessionClass.h>
+#include <Unsorted.h>
+
+#include <random>
+#include <vector>
+
+namespace NetStress
+{
+	struct
+	{
+		bool Loaded;
+		int Interval;
+		int Orders;
+		int Radius;
+		int Seed;
+		int EndFrame;
+		int DesyncFrame;
+		int DesyncHouse;
+	} Config;
+
+	std::mt19937 Generator;
+	int LastFrame = -1;
+	int OrdersSent = 0;
+	int BurstsSent = 0;
+	bool ExitSent = false;
+
+	void LoadConfig()
+	{
+		Config.Loaded = true;
+		char path[MAX_PATH];
+		GetFullPathNameA("spawn.ini", MAX_PATH, path, nullptr);
+		Config.Interval = GetPrivateProfileIntA("NetStress", "Interval", 0, path);
+		Config.Orders = GetPrivateProfileIntA("NetStress", "Orders", 8, path);
+		Config.Radius = GetPrivateProfileIntA("NetStress", "Radius", 12, path);
+		Config.Seed = GetPrivateProfileIntA("NetStress", "Seed", 1, path);
+		Config.EndFrame = GetPrivateProfileIntA("NetStress", "EndFrame", 0, path);
+		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
+		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
+	}
+
+	int Roll(int count)
+	{
+		return static_cast<int>(Generator() % static_cast<unsigned int>(count));
+	}
+
+	CellClass* CellNear(const CellStruct& origin, int radius)
+	{
+		for (int attempt = 0; attempt < 8; ++attempt)
+		{
+			const CellStruct cell {
+				static_cast<short>(origin.X + Roll(radius * 2 + 1) - radius),
+				static_cast<short>(origin.Y + Roll(radius * 2 + 1) - radius) };
+
+			if (MapClass::Instance.IsWithinUsableArea(cell, true))
+				return MapClass::Instance.GetCellAt(cell);
+		}
+
+		return nullptr;
+	}
+
+	void Burst(HouseClass* pPlayer)
+	{
+		std::vector<FootClass*> own;
+		std::vector<TechnoClass*> enemies;
+
+		for (auto const pFoot : FootClass::Array)
+		{
+			if (pFoot->Owner == pPlayer && pFoot->IsAlive && pFoot->IsOnMap && !pFoot->InLimbo && pFoot->IsSelectable())
+				own.push_back(pFoot);
+		}
+
+		for (auto const pTechno : TechnoClass::Array)
+		{
+			if (pTechno->IsAlive && pTechno->IsOnMap && !pTechno->InLimbo && !pTechno->Owner->Type->MultiplayPassive
+				&& !pPlayer->IsAlliedWith(pTechno->Owner))
+				enemies.push_back(pTechno);
+		}
+
+		if (own.empty())
+			return;
+
+		// One order for a group, as a player gives one: move near the first unit, attack-move
+		// towards an enemy, attack an enemy, or guard where they are.
+		const int mode = Roll(10);
+		TechnoClass* const pEnemy = enemies.empty() ? nullptr : enemies[Roll(static_cast<int>(enemies.size()))];
+		FootClass* const pLead = own[Roll(static_cast<int>(own.size()))];
+
+		Mission mission = Mission::Move;
+		ObjectClass* pTarget = nullptr;
+		CellClass* pCell = nullptr;
+
+		if (mode < 4 || !pEnemy)
+		{
+			pCell = CellNear(pLead->GetMapCoords(), Config.Radius);
+		}
+		else if (mode < 7)
+		{
+			mission = Mission::AttackMove;
+			pCell = CellNear(pEnemy->GetMapCoords(), 4);
+		}
+		else if (mode < 9)
+		{
+			mission = Mission::Attack;
+			pTarget = pEnemy;
+		}
+		else
+		{
+			mission = Mission::Area_Guard;
+			pCell = pLead->GetCell();
+		}
+
+		if (!pTarget && !pCell)
+			return;
+
+		const int count = std::min(Config.Orders, static_cast<int>(own.size()));
+		for (int i = 0; i < count; ++i)
+		{
+			// A partial shuffle picks the group.
+			std::swap(own[i], own[i + Roll(static_cast<int>(own.size()) - i)]);
+			if (own[i]->ClickedMission(mission, pTarget, pCell, pCell))
+				++OrdersSent;
+		}
+
+		++BurstsSent;
+	}
+}
+
+// Main_Loop after the message list update, outside the game logic, where clicks are handled.
+DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
+{
+	using namespace NetStress;
+
+	if (!Config.Loaded)
+		LoadConfig();
+
+	auto const pPlayer = HouseClass::CurrentPlayer;
+	const int frame = Unsorted::CurrentFrame;
+
+	if (Config.Interval <= 0 || frame == LastFrame || !SessionClass::IsMultiplayer() || ReplaySystem::IsPlaybackActive()
+		|| !pPlayer || pPlayer->Defeated || HouseClass::IsCurrentPlayerObserver())
+		return 0;
+
+	if (LastFrame < 0)
+	{
+		Generator.seed(static_cast<unsigned int>(Config.Seed) * 7919u + static_cast<unsigned int>(pPlayer->ArrayIndex));
+		Debug::Log("[NetStress] Orders every %d frames, %d units each, from frame %d.\n", Config.Interval, Config.Orders, frame);
+	}
+
+	LastFrame = frame;
+
+	if (Config.EndFrame > 0 && frame >= Config.EndFrame)
+	{
+		if (!ExitSent)
+		{
+			ExitSent = true;
+			Debug::Log("[NetStress] %d orders in %d bursts. Exiting at frame %d.\n", OrdersSent, BurstsSent, frame);
+			EventClass::OutList.Add(EventClass(pPlayer->ArrayIndex, EventType::Exit));
+		}
+
+		return 0;
+	}
+
+	if (frame == Config.DesyncFrame && pPlayer->ArrayIndex == Config.DesyncHouse)
+	{
+		ScenarioClass::Instance->Random.Random();
+		Debug::Log("[NetStress] Drew an extra scenario random number at frame %d, to desync.\n", frame);
+	}
+
+	if (frame % Config.Interval == 0)
+		Burst(pPlayer);
+
+	if (frame % 900 == 0)
+		Debug::Log("[NetStress] Frame %d: %d orders in %d bursts.\n", frame, OrdersSent, BurstsSent);
+
+	return 0;
+}
