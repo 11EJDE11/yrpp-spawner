@@ -189,6 +189,7 @@ public:
 
 	// Host-clocked: V5 with the host's spawner as the sequencer, through the game's own connections.
 	bool V5HostClocked;
+	bool V5Auto;          // start in the lockstep; the game master switches to host-clocked when it's better
 	wchar_t V5Host[20];   // the host's player name
 	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
 	int  V5StartFrame;    // the lockstep runs until this frame, then host-clocked V5 takes over; 0 = from the start
@@ -319,6 +320,7 @@ public:
 		, V5Token { "" }
 		, V5BufferFrames { 1 }
 		, V5HostClocked { false }
+		, V5Auto { false }
 		, V5Host { L"" }
 		, V5HostDelayMs { -1 }
 		, V5StartFrame { 0 }

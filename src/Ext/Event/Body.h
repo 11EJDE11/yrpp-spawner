@@ -30,9 +30,13 @@ enum class EventTypeExt : uint8_t
 	// A salted fingerprint of a chat message, so a replay can prove what was said. See
 	// docs/replay-format.md, "Chat fingerprints".
 	ChatFingerprint = 0x31,
+	// The game master's decision that the game goes on host-clocked (V5 with a player as the
+	// sequencer) from StartFrame, with HostHouse sequencing. Executed on every machine on the same
+	// frame, so they all switch together.
+	HostClockedSwitch = 0x32,
 
 	FIRST = ResponseTime2,
-	LAST = ChatFingerprint
+	LAST = HostClockedSwitch
 };
 
 #pragma pack(push, 1)
@@ -57,6 +61,12 @@ public:
 		{
 			uint8_t Hash[16];
 		} ChatFingerprint;
+
+		struct HostClockedSwitch
+		{
+			int32_t StartFrame;
+			uint8_t HostHouse;
+		} HostClockedSwitch;
 	};
 
 	bool AddEvent();

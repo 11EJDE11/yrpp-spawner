@@ -20,12 +20,19 @@
 #include "V5HostClocked.h"
 #include "V5Host.h"
 #include "V5Net.h"
+#include "V5.h"
 
 #include <Spawner/NetHack.h>
 #include <Spawner/Spawner.h>
+#include <Spawner/FastRetransmit.h>
+#include <Spawner/GlobalPacketExt.h>
+#include <Ext/Event/Body.h>
 #include <Utilities/Debug.h>
 
 #include <HouseClass.h>
+#include <IPXConnClass.h>
+#include <IPXManagerClass.h>
+#include <SessionClass.h>
 #include <UDPInterfaceClass.h>
 #include <Unsorted.h>
 
@@ -33,6 +40,7 @@
 #include <cstring>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 bool V5HostClocked::Enabled = false;
 bool V5HostClocked::IsHost = false;
@@ -40,6 +48,7 @@ int V5HostClocked::HostPeer = -1;
 int V5HostClocked::Players = 0;
 int V5HostClocked::HostDelayMs = -1;
 volatile int V5HostClocked::EngineSocket = -1;
+bool V5HostClocked::Auto = false;
 
 namespace
 {
@@ -285,4 +294,247 @@ void V5HostClocked::DrainLog()
 	std::string line;
 	while (V5Host::PopLogLine(line))
 		Debug::Log("%s\n", line.c_str());
+}
+
+// ---------------------------------------------------------------- automatic
+
+namespace
+{
+	constexpr int MaxHouses = 8;
+	constexpr int ReportEvery = 300;   // frames between round trip reports
+	constexpr int DecideFrom = 900;    // the first frame the game master may decide on
+	constexpr double FrameMs = 1000.0 / 60;
+
+	// Round trips as reported: g_rtt[a][b] is a's measure of the trip to b, in ms; -1 unknown.
+	int g_rtt[MaxHouses][MaxHouses];
+	int g_rttVar[MaxHouses][MaxHouses];
+	bool g_reported[MaxHouses] = {};
+	bool g_switchSent = false;
+	bool g_switchSeen = false;
+	int g_lastReport = -ReportEvery;
+	int g_lastDecide = -1;
+	DWORD g_lastDecideMs = 0;
+	int g_slowWindows = 0;
+
+	void BroadcastGlobal(ExtGlobalPacketType& packet)
+	{
+		auto& players = NodeNameType::Array;
+		for (int i = 1; i < players.Count; i++)
+		{
+			if (NodeNameType* node = players[i])
+			{
+				IPXManagerClass::Instance.Send_Global_Message(&packet, sizeof(packet), 0,
+					reinterpret_cast<IPXAddressClass*>(&node->Address), 0, 0);
+			}
+		}
+		IPXManagerClass::Instance.Service();
+	}
+
+	// This player's round trips to the others, as FastRetransmit measures them on each connection.
+	void Report()
+	{
+		const int me = MyHouse();
+		if (me < 0 || me >= MaxHouses)
+			return;
+
+		ExtGlobalPacketType packet {};
+		packet.Command = EXT_NET_V5_LINKS;
+		packet.Links.FromID = (char)me;
+
+		auto& ipx = IPXManagerClass::Instance;
+		int count = 0;
+		for (int i = 0; i < (int)ipx.NumConnections && count < 8; ++i)
+		{
+			FastRetransmit::PeerStats stats;
+			const auto* connection = ipx.Connection[i];
+			if (!connection || connection->ID < 0 || connection->ID >= MaxHouses || !FastRetransmit::GetStats(connection, stats)
+				|| stats.Provisional)
+				continue;
+
+			auto& entry = packet.Links.Entries[count++];
+			entry.HouseID = (char)connection->ID;
+			entry.RttMs = (uint16_t)std::min(65535.0, stats.Srtt * FrameMs);
+			entry.VarMs = (uint16_t)std::min(65535.0, stats.RttVar * FrameMs);
+			g_rtt[me][connection->ID] = entry.RttMs;
+			g_rttVar[me][connection->ID] = entry.VarMs;
+		}
+		packet.Links.Count = (char)count;
+		g_reported[me] = count > 0;
+		BroadcastGlobal(packet);
+	}
+
+	int Rtt(int a, int b)
+	{
+		const int ab = g_rtt[a][b], ba = g_rtt[b][a];
+		return ab < 0 ? ba : ba < 0 ? ab : std::max(ab, ba);
+	}
+
+	// The game master: whether the game would be better host-clocked, and with whom sequencing.
+	void Decide()
+	{
+		const int frame = Unsorted::CurrentFrame;
+		const DWORD now = GetTickCount();
+
+		// How far the lockstep fell behind real time since the last look: a lossy or laggy player
+		// makes everyone wait.
+		double slow = 0;
+		if (g_lastDecide >= 0 && frame > g_lastDecide)
+			slow = (now - g_lastDecideMs) / ((frame - g_lastDecide) * FrameMs) - 1;
+		g_lastDecide = frame;
+		g_lastDecideMs = now;
+		g_slowWindows = slow > 0.10 ? g_slowWindows + 1 : 0;
+
+		std::vector<int> houses;
+		for (int h = 0; h < MaxHouses; ++h)
+		{
+			if (g_reported[h])
+				houses.push_back(h);
+		}
+		if ((int)houses.size() < V5HostClocked::Players || houses.size() < 2)
+			return;
+
+		// Everyone's input delay in the lockstep is MaxAhead frames.
+		const double lockMs = Game::Network::MaxAhead * FrameMs;
+
+		int best = -1;
+		double bestMean = 0, bestMax = 0;
+		for (int h : houses)
+		{
+			double sum = 0, worst = 0, nearest = -1;
+			bool known = true;
+			for (int i : houses)
+			{
+				if (i == h)
+					continue;
+				const int rtt = Rtt(i, h);
+				if (rtt < 0)
+				{
+					known = false;
+					break;
+				}
+				const double d = rtt + 2 * FrameMs;
+				sum += d;
+				worst = std::max(worst, d);
+				nearest = nearest < 0 ? rtt : std::min(nearest, (double)rtt);
+			}
+			if (!known)
+				continue;
+
+			// The host's own orders wait as long as the best-placed other player's.
+			const double own = nearest + 2 * FrameMs;
+			sum += own;
+			worst = std::max(worst, own);
+			const double mean = sum / houses.size();
+			if (best < 0 || mean < bestMean - 1 || (mean <= bestMean + 1 && worst < bestMax))
+			{
+				best = h;
+				bestMean = mean;
+				bestMax = worst;
+			}
+		}
+
+		if (best < 0)
+			return;
+
+		const bool lessDelay = lockMs - bestMean >= std::max(50.0, 0.25 * lockMs) && bestMax <= lockMs + 20;
+		const bool lessWaiting = g_slowWindows >= 2 && bestMax <= lockMs + 50;
+
+		Debug::Log("[V5] frame %d: lockstep %0.f ms delay, running %.0f%% slow; host-clocked with house %d: mean %.0f ms, "
+			"worst %.0f ms -> %s\n", frame, lockMs, slow * 100, best, bestMean, bestMax,
+			lessDelay ? "switch (less delay)" : lessWaiting ? "switch (less waiting)" : "stay");
+
+		if (!lessDelay && !lessWaiting)
+			return;
+
+		// The decision executes MaxAhead frames from the next send; the switch comes well after that,
+		// so every player knows of it before it has to hold any orders back.
+		const int start = frame + 3 * Game::Network::MaxAhead + 2 * Game::Network::FrameSendRate + 60;
+
+		EventExt event {};
+		event.Type = EventTypeExt::HostClockedSwitch;
+		event.HouseIndex = (char)MyHouse();
+		event.Frame = frame;
+		event.HostClockedSwitch.StartFrame = start;
+		event.HostClockedSwitch.HostHouse = (uint8_t)best;
+		if (event.AddEvent())
+		{
+			g_switchSent = true;
+			Debug::Log("[V5] the game goes host-clocked at frame %d with house %d sequencing\n", start, best);
+		}
+	}
+}
+
+void V5HostClocked::ConfigureAuto()
+{
+	const auto* pConfig = Spawner::GetConfig();
+	Enabled = true;
+	Auto = true;
+	IsHost = false;
+	HostPeer = -1;
+	Players = 0;
+	for (const auto& player : pConfig->Players)
+		Players += player.IsHuman ? 1 : 0;
+
+	std::memset(g_rtt, -1, sizeof(g_rtt));
+	std::memset(g_rttVar, -1, sizeof(g_rttVar));
+	Debug::Log("[V5] automatic host-clocking: %d players start in the lockstep\n", Players);
+}
+
+void V5HostClocked::Tick()
+{
+	if (!Auto || !SessionClass::IsMultiplayer())
+		return;
+
+	const int frame = Unsorted::CurrentFrame;
+	if (frame - g_lastReport < ReportEvery)
+		return;
+	g_lastReport = frame;
+
+	Report();
+
+	if (!g_switchSent && !g_switchSeen && frame >= DecideFrom && MyHouse() == SessionClass::Instance.MasterPlayerID())
+		Decide();
+}
+
+bool V5HostClocked::HandleGlobalPacket(const ExtGlobalPacketType* packet)
+{
+	if (!packet || packet->Command != EXT_NET_V5_LINKS)
+		return false;
+
+	const auto& links = packet->Links;
+	const int from = links.FromID;
+	if (from < 0 || from >= MaxHouses)
+		return true;
+
+	for (int i = 0; i < links.Count && i < 8; ++i)
+	{
+		const int to = links.Entries[i].HouseID;
+		if (to >= 0 && to < MaxHouses)
+		{
+			g_rtt[from][to] = links.Entries[i].RttMs;
+			g_rttVar[from][to] = links.Entries[i].VarMs;
+		}
+	}
+	g_reported[from] = links.Count > 0;
+	return true;
+}
+
+void V5HostClocked::OnSwitchEvent(int startFrame, int hostHouse)
+{
+	if (!Auto || g_switchSeen)
+		return;
+	g_switchSeen = true;
+
+	IsHost = hostHouse == MyHouse();
+	HostPeer = IsHost ? -1 : PeerOfHouse(hostHouse);
+	if (!IsHost && HostPeer < 0)
+	{
+		Debug::Log("[V5] can't switch to host-clocked: house %d isn't a player this machine knows\n", hostHouse);
+		return;
+	}
+
+	const std::string who = IsHost ? "this player" : "peer " + std::to_string(HostPeer);
+	Debug::Log("[V5] the game goes host-clocked at frame %d, house %d sequencing (%s)\n", startFrame, hostHouse, who.c_str());
+	V5::StartFrame = startFrame;
+	V5::Init();
 }

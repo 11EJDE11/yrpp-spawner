@@ -27,6 +27,8 @@
 
 #include <cstdint>
 
+struct ExtGlobalPacketType;
+
 namespace V5HostClocked
 {
 	extern bool Enabled;
@@ -50,6 +52,19 @@ namespace V5HostClocked
 
 	// The sequencer announced that house is the host now (it handed over).
 	void OnNewHost(int house);
+
+	// Automatic: the game starts in the engine's lockstep. The players report their round trips to
+	// each other, and the game master switches the game to host-clocked - with the player who
+	// makes it best for everyone sequencing - when that is clearly better than the lockstep.
+	extern bool Auto;
+	void ConfigureAuto();
+
+	// Each main loop pass: reports and, on the game master, the decision.
+	void Tick();
+	bool HandleGlobalPacket(const ExtGlobalPacketType* packet);
+
+	// The decision, executed on every machine on the same frame (EventTypeExt::HostClockedSwitch).
+	void OnSwitchEvent(int startFrame, int hostHouse);
 
 	void DrainLog();
 }

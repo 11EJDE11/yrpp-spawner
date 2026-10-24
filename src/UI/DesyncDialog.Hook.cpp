@@ -27,6 +27,7 @@
 #include <Spawner/GlobalPacketExt.h>
 #include <Spawner/KickAgreement.h>
 #include <Spawner/V5/V5.h>
+#include <Spawner/V5/V5HostClocked.h>
 #include <Utilities/Macro.h>
 #include <Main.h>
 
@@ -168,7 +169,8 @@ DEFINE_HOOK(0x48DAC4, NetworkCallBack_DesyncPacket, 0x5)
 	auto* const packet = reinterpret_cast<ExtGlobalPacketType*>(&SessionClass::GlobalReceivePacket);
 	auto* const address = reinterpret_cast<IPXAddressClass*>(&SessionClass::GlobalReceiveAddress);
 
-	if (DesyncDialog.Handle_Global_Packet(packet, address) || KickAgreement::Handle_Global_Packet(packet, *address))
+	if (DesyncDialog.Handle_Global_Packet(packet, address) || KickAgreement::Handle_Global_Packet(packet, *address)
+		|| V5HostClocked::HandleGlobalPacket(packet))
 		return SkipDefaultHandler;
 
 	return 0; // not one of ours: run the engine's Process_Global_Packet

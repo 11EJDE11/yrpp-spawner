@@ -962,6 +962,8 @@ void V5::QueueAI()
 
 void V5::OnAfterMainLoop()
 {
+	V5HostClocked::Tick();
+
 	if (!Active)
 		return;
 

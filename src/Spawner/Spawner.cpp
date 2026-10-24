@@ -485,7 +485,13 @@ void Spawner::InitNetwork()
 	// Host-clocked V5 keeps the game's own connections (whatever tunnel the game uses) and carries
 	// the V5 traffic on them; a V5 server game replaces them.
 	if (pSpawnerConfig->V5Enabled && pSpawnerConfig->V5HostClocked && !isReplayPlayback)
-		V5HostClocked::Configure(pSpawnerConfig->V5Host, pSpawnerConfig->V5HostDelayMs);
+	{
+		if (pSpawnerConfig->V5Auto)
+			V5HostClocked::ConfigureAuto();
+		else
+			V5HostClocked::Configure(pSpawnerConfig->V5Host, pSpawnerConfig->V5HostDelayMs);
+		V5HostClocked::HostDelayMs = pSpawnerConfig->V5HostDelayMs;
+	}
 
 	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled
 		&& (V5HostClocked::Enabled || (pSpawnerConfig->V5ServerIp[0] && pSpawnerConfig->V5GameId));
@@ -586,12 +592,13 @@ void Spawner::InitNetwork()
 	}
 
 	// A game that starts in the lockstep takes these at the switch instead.
-	if (V5::Enabled && V5::StartFrame <= 0)
+	if (V5::Enabled && V5::StartFrame <= 0 && !V5HostClocked::Auto)
 		V5::ApplyEngineSettings();
 
 	Game::Network::Init();
 
-	if (V5::Enabled)
+	// An automatic game starts V5 when the game master decides to switch.
+	if (V5::Enabled && !V5HostClocked::Auto)
 		V5::Init();
 }
 
