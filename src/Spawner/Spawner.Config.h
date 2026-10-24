@@ -178,6 +178,20 @@ public:
 	int  TunnelPort;
 	int  ListenPort;
 
+	// V5 server-clocked tunnel ([V5] section). In V5 mode every player's Port is their V5 slot.
+	bool V5Enabled;
+	char V5ServerIp[64];
+	int  V5ServerPort;
+	unsigned int V5GameId;
+	int  V5Slot;
+	char V5Token[24];
+	int  V5BufferFrames;
+
+	// Host-clocked: V5 with the host's spawner as the sequencer, through the game's own connections.
+	bool V5HostClocked;
+	wchar_t V5Host[20];   // the host's player name
+	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the others' mean round trip
+
 	// Players Options
 	PlayerConfig Players[8];
 
@@ -295,6 +309,17 @@ public:
 		, TunnelIp { "0.0.0.0" }
 		, TunnelPort { 0 }
 		, ListenPort { 1234 }
+
+		, V5Enabled { false }
+		, V5ServerIp { "" }
+		, V5ServerPort { 50005 }
+		, V5GameId { 0 }
+		, V5Slot { 0 }
+		, V5Token { "" }
+		, V5BufferFrames { 1 }
+		, V5HostClocked { false }
+		, V5Host { L"" }
+		, V5HostDelayMs { -1 }
 
 		// Players Options
 		, Players {

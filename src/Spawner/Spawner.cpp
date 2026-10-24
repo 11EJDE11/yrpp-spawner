@@ -29,6 +29,8 @@
 #include "PacketRedundancy.h"
 #include "PacketBundling.h"
 #include "PendingSends.h"
+#include "V5/V5.h"
+#include "V5/V5HostClocked.h"
 #include <Replay/ReplaySystem.h>
 #include <Utilities/Debug.h>
 #include <Utilities/DumperTypes.h>
@@ -480,7 +482,28 @@ void Spawner::InitNetwork()
 	if (Tunnel::Port)
 		NetHack::RequirePortMatch = true;
 
-	UDPInterfaceClass::UDPListenPort = Tunnel::Port ? 0 : (u_short)pSpawnerConfig->ListenPort;
+	// Host-clocked V5 keeps the game's own connections (whatever tunnel the game uses) and carries
+	// the V5 traffic on them; a V5 server game replaces them.
+	if (pSpawnerConfig->V5Enabled && pSpawnerConfig->V5HostClocked && !isReplayPlayback)
+		V5HostClocked::Configure(pSpawnerConfig->V5Host, pSpawnerConfig->V5HostDelayMs);
+
+	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled
+		&& (V5HostClocked::Enabled || (pSpawnerConfig->V5ServerIp[0] && pSpawnerConfig->V5GameId));
+	V5::BufferFrames = std::clamp(pSpawnerConfig->V5BufferFrames, 0, 10);
+	if (V5::Enabled && !V5HostClocked::Enabled)
+	{
+		// V5 owns the lockstep traffic; the engine socket only carries relayed chat, so it
+		// binds an ephemeral port and never talks to a V2/V3 tunnel.
+		Tunnel::Port = 0;
+		strcpy_s(V5::ServerIp, pSpawnerConfig->V5ServerIp);
+		V5::ServerPort = pSpawnerConfig->V5ServerPort;
+		V5::GameId = pSpawnerConfig->V5GameId;
+		V5::Slot = pSpawnerConfig->V5Slot;
+		V5::Token = _strtoui64(pSpawnerConfig->V5Token, nullptr, 16);
+	}
+
+	UDPInterfaceClass::UDPListenPort = (Tunnel::Port || (V5::Enabled && !V5HostClocked::Enabled))
+		? 0 : (u_short)pSpawnerConfig->ListenPort;
 
 	UDPInterfaceClass::Instance = GameCreate<UDPInterfaceClass>();
 	UDPInterfaceClass::Instance->Init();
@@ -561,7 +584,22 @@ void Spawner::InitNetwork()
 		Game::EnableMPSyncDebug = false;
 	}
 
+	if (V5::Enabled)
+	{
+		// The whole of Queue_AI_Multiplayer is replaced, so none of the latency machinery runs.
+		// The frame rate is fixed for the game: it is sync-critical and only the sequencer's
+		// clock varies the pace.
+		ProtocolZero::Enable = false;
+		Game::Network::FrameSendRate = 1;
+		Game::Network::MaxAhead = 2;
+		const int speed = pSpawnerConfig->GameSpeed;
+		Game::Network::RequestedFPS = speed <= 0 ? 60 : speed == 1 ? 45 : 60 / speed;
+	}
+
 	Game::Network::Init();
+
+	if (V5::Enabled)
+		V5::Init();
 }
 
 /**

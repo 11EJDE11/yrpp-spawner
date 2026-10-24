@@ -18,6 +18,7 @@
 */
 
 #include "RenderSkip.h"
+#include "V5/V5.h"
 
 #include <windows.h>
 
@@ -154,6 +155,9 @@ bool RenderSkip::ShouldRenderThisFrame()
 {
 	// Multiplayer only. Single player never runs InitNetwork, so the settings
 	// would otherwise stay at their defaults.
+	if (V5::SkipRender())
+		return false;
+
 	if (!Enabled || SessionClass::IsSingleplayer())
 		return true;
 
@@ -297,6 +301,7 @@ DEFINE_HOOK(0x55D8F2, MainLoop_Render_RenderSkip, 0x5)
 		{
 			const long long us = ((after.QuadPart - before.QuadPart) * 1000000LL) / freq.QuadPart;
 			RenderSkip::NoteRenderCost((int)us);
+			V5::NoteRenderCost((int)us);
 		}
 	}
 

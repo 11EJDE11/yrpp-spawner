@@ -1,0 +1,52 @@
+/**
+*  yrpp-spawner
+*
+*  Copyright(C) 2026-present CnCNet
+*
+*  This program is free software: you can redistribute it and/or modify
+*  it under the terms of the GNU General Public License as published by
+*  the Free Software Foundation, either version 3 of the License, or
+*  (at your option) any later version.
+*
+*  This program is distributed in the hope that it will be useful,
+*  but WITHOUT ANY WARRANTY; without even the implied warranty of
+*  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+*  GNU General Public License for more details.
+*
+*  You should have received a copy of the GNU General Public License
+*  along with this program.If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/**
+*  Host-clocked games: V5 with the host's spawner as the sequencer (V5Host) instead of a V5
+*  server, its datagrams carried by the game's own connections - whatever tunnel the game uses.
+*  This is the glue between those and the engine's socket.
+*/
+
+#pragma once
+
+#include <cstdint>
+
+namespace V5HostClocked
+{
+	extern bool Enabled;
+	extern bool IsHost;
+	extern int HostPeer;      // the host's index in the player addresses (ListAddress), when not the host
+	extern int Players;       // the host and every peer
+	extern int HostDelayMs;   // -1 = the others' mean round trip
+
+	// The socket the engine sends and receives on, as its socket calls pass it (V5Relay).
+	extern volatile int EngineSocket;
+
+	// Spawner::InitNetwork, once the player addresses are known: finds the host by name.
+	void Configure(const wchar_t* hostName, int hostDelayMs);
+
+	// Starts the sequencer (on the host) and this player's V5 client.
+	bool Start();
+	void Stop();
+
+	// A datagram arrived from a peer. True if it was a V5 one, which is then not the engine's.
+	bool Divert(int peer, const char* datagram, int len);
+
+	void DrainLog();
+}

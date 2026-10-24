@@ -1,0 +1,65 @@
+/**
+*  yrpp-spawner
+*
+*  Copyright(C) 2026-present CnCNet
+*
+*  This program is free software: you can redistribute it and/or modify
+*  it under the terms of the GNU General Public License as published by
+*  the Free Software Foundation, either version 3 of the License, or
+*  (at your option) any later version.
+*
+*  This program is distributed in the hope that it will be useful,
+*  but WITHOUT ANY WARRANTY; without even the implied warranty of
+*  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+*  GNU General Public License for more details.
+*
+*  You should have received a copy of the GNU General Public License
+*  along with this program.If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/**
+*  V5Host - the V5 sequencer, run by the host's spawner instead of a V5 server.
+*
+*  A port of the game logic of cncnet-server Tunnels/V5 (TunnelV5.cs, V5Game.cs) for one game:
+*  it puts every player's commands into the frame that is open when they arrive, closes frames
+*  on its own clock, and sends each player the closed frames it hasn't confirmed. The players'
+*  V5 clients are unchanged; their datagrams reach it through the game's own connections (the
+*  tunnel), and the host's own client through Deliver with peer LocalPeer.
+*
+*  Slots are houses: every player reports its house in HELLO, and every machine numbers the
+*  houses the same way.
+*
+*  Knows nothing of the engine. Deliver may be called from any thread; everything else runs on
+*  its own thread.
+*/
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace V5Host
+{
+	// The host's own client.
+	constexpr int LocalPeer = -1;
+
+	// Sends a datagram to a peer (an index into the game's player addresses, or LocalPeer).
+	using SendFn = void(*)(int peer, const uint8_t* data, int len);
+
+	struct Config
+	{
+		uint32_t GameId = 0;
+		int ExpectedPlayers = 0;  // the host and every peer
+		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the others' mean RTT
+		int MaxDatagram = 1000;   // what fits in the game's connection (the tunnel) with its header
+	};
+
+	bool Start(const Config& config, SendFn send);
+	void Stop();
+	bool IsRunning();
+
+	void Deliver(int peer, const uint8_t* data, int len);
+
+	// Messages for the debug log, drained by the game thread.
+	bool PopLogLine(std::string& out);
+}

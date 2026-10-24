@@ -211,7 +211,7 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		if (!ExitSent)
 		{
 			ExitSent = true;
-			Debug::Log("[NetStress] %d orders in %d bursts. Exiting at frame %d.\n", OrdersSent, BurstsSent, frame);
+			Debug::Log("[NetStress] %d orders in %d bursts. Exiting at frame %d. ms=%lu\n", OrdersSent, BurstsSent, frame, timeGetTime());
 			NetDiagnostics::LogSummary("final");
 			EventClass::OutList.Add(EventClass(pPlayer->ArrayIndex, EventType::Exit));
 		}
@@ -230,7 +230,7 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		Burst(pPlayer);
 
 	if (frame % 900 == 0)
-		Debug::Log("[NetStress] Frame %d: %d orders in %d bursts.\n", frame, OrdersSent, BurstsSent);
+		Debug::Log("[NetStress] Frame %d: %d orders in %d bursts. ms=%lu\n", frame, OrdersSent, BurstsSent, timeGetTime());
 
 	return 0;
 }

@@ -1,0 +1,1340 @@
+/**
+*  yrpp-spawner
+*
+*  Copyright(C) 2026-present CnCNet
+*
+*  This program is free software: you can redistribute it and/or modify
+*  it under the terms of the GNU General Public License as published by
+*  the Free Software Foundation, either version 3 of the License, or
+*  (at your option) any later version.
+*
+*  This program is distributed in the hope that it will be useful,
+*  but WITHOUT ANY WARRANTY; without even the implied warranty of
+*  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+*  GNU General Public License for more details.
+*
+*  You should have received a copy of the GNU General Public License
+*  along with this program.If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// Ported from cncnet-server-rowtag Tunnels/V5 (TunnelV5.cs, V5Game.cs): what the server does for
+// one running game, minus creating and registering games. The wire format is V5Protocol.cs's.
+
+#include "V5Host.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace
+{
+	using Clock = std::chrono::steady_clock;
+	using Ms = std::chrono::milliseconds;
+
+	constexpr uint32_t Magic = 0x31354E43; // "CN51"
+	constexpr uint16_t ProtocolVersion = 2;
+
+	constexpr uint8_t MsgHello = 0x01;
+	constexpr uint8_t MsgUp = 0x02;
+	constexpr uint8_t MsgBye = 0x03;
+	constexpr uint8_t MsgWelcome = 0x81;
+	constexpr uint8_t MsgDown = 0x82;
+	constexpr uint8_t MsgError = 0xA1;
+
+	constexpr uint8_t CtrlStatus = 1;
+	constexpr uint8_t CtrlDesync = 2;
+	constexpr uint8_t CtrlNotice = 3;
+	constexpr uint8_t CtrlStartRefused = 4;
+	constexpr uint8_t CtrlRemoved = 5;
+	constexpr uint8_t CtrlRate = 6;
+
+	constexpr uint8_t HelloFlagReady = 0x01;
+	constexpr uint8_t UpFlagCatchingUp = 0x01;
+	constexpr uint8_t UpFlagStalled = 0x02;
+
+	constexpr uint8_t SlotOk = 1;
+	constexpr uint8_t SlotUnstable = 2;
+	constexpr uint8_t SlotDisconnected = 3;
+	constexpr uint8_t SlotExited = 4;
+
+	// The engine's EXIT event, packed: type 0x13 with an empty payload.
+	const std::vector<uint8_t> ExitBlob { 0x13 };
+
+	// The server's defaults (ServiceOptions.cs TunnelV5Options).
+	constexpr int MinCopies = 2;
+	constexpr int MaxCopies = 3;
+	constexpr int CopySpacingMs = 6;
+	constexpr int DisconnectSeconds = 30;
+	constexpr int StartBarrierSeconds = 120;
+	constexpr int MinFps = 30;
+
+	struct Writer
+	{
+		uint8_t* p;
+		int cap;
+		int len = 0;
+
+		int Free() const { return cap - len; }
+		void U8(uint8_t v) { p[len++] = v; }
+		void U16(uint16_t v) { memcpy(p + len, &v, 2); len += 2; }
+		void U32(uint32_t v) { memcpy(p + len, &v, 4); len += 4; }
+		void Bytes(const void* b, int n) { memcpy(p + len, b, n); len += n; }
+		void Header(uint8_t type) { U32(Magic); U8(type); }
+		void PatchU16(int at, uint16_t v) { memcpy(p + at, &v, 2); }
+		void PatchU32(int at, uint32_t v) { memcpy(p + at, &v, 4); }
+	};
+
+	struct Reader
+	{
+		const uint8_t* p;
+		int len;
+		int pos = 0;
+		bool ok = true;
+
+		int Remaining() const { return len - pos; }
+		bool Need(int n) { if (!ok || pos + n > len) { ok = false; return false; } return true; }
+		uint8_t U8() { if (!Need(1)) return 0; return p[pos++]; }
+		uint16_t U16() { if (!Need(2)) return 0; uint16_t v; memcpy(&v, p + pos, 2); pos += 2; return v; }
+		uint32_t U32() { if (!Need(4)) return 0; uint32_t v; memcpy(&v, p + pos, 4); pos += 4; return v; }
+		uint64_t U64() { if (!Need(8)) return 0; uint64_t v; memcpy(&v, p + pos, 8); pos += 8; return v; }
+		const uint8_t* Bytes(int n) { if (!Need(n)) return nullptr; auto r = p + pos; pos += n; return r; }
+	};
+
+	struct Slot
+	{
+		int House = -1;
+		int Peer = -2;
+		std::string Name;
+
+		bool Joined = false;
+		bool Ready = false;
+		uint32_t StartFrame = 0;
+		uint32_t ScenarioCrc = 0;
+		uint32_t ContentKey = 0;
+		int ReportedFps = 0;
+		Clock::time_point LastHeard {};
+
+		uint32_t NextCmdSeq = 1;
+		std::vector<std::vector<uint8_t>> PendingBeforeStart;
+
+		int RecvWatermark = -1;
+		int ExecFrame = 0;
+		uint32_t DownSeq = 0;
+		int Copies = MinCopies;
+
+		uint32_t LastUpSeq = 0;
+		long long UpReceived = 0;
+		long long UpLost = 0;
+
+		uint32_t ClientDownRecv = 0;
+		uint32_t ClientDownLost = 0;
+		uint32_t WindowRecvBase = 0;
+		uint32_t WindowLostBase = 0;
+
+		int RttMs = -1;
+		uint32_t LastClientTime = 0;
+		Clock::time_point LastClientTimeAt {};
+
+		int Behind = 0;
+		int BehindSampled = 0;
+		Clock::time_point BehindSampledAt {};
+		int LogicX10 = 0;
+		int RenderX10 = 0;
+		uint8_t UpFlags = 0;
+		int CatchUpReports = 0;
+		int StallReports = 0;
+		long long CommandsAssigned = 0;
+		long long CommandBytes = 0;
+		int MaxCrcFrame = -1;
+
+		bool Exited = false;
+		std::string ExitReason;
+		Clock::time_point FarewellUntil {};
+		bool UnstableNotified = false;
+		bool DisconnectNotified = false;
+
+		bool Active() const { return Joined && !Exited; }
+	};
+
+	struct EventFrame
+	{
+		int Frame;
+		std::vector<std::pair<uint8_t, std::vector<uint8_t>>> Blobs;
+		int Bytes = 0;
+	};
+
+	struct Ctrl
+	{
+		uint16_t Id;
+		uint8_t Type;
+		std::vector<uint8_t> Payload;
+		int SendsLeft;
+	};
+
+	struct Delayed
+	{
+		Clock::time_point Due;
+		int Peer;
+		std::vector<uint8_t> Data;
+	};
+
+	struct HeldCommand
+	{
+		Clock::time_point Due;
+		std::vector<uint8_t> Blob;
+	};
+
+	enum class GameState { Waiting, Running, Ended };
+
+	// ---------------------------------------------------------------- state
+
+	std::mutex g_lock;
+	std::atomic<bool> g_running { false };
+	std::thread g_thread;
+	V5Host::Config g_config;
+	V5Host::SendFn g_send = nullptr;
+
+	std::mutex g_inLock;
+	std::deque<std::pair<int, std::vector<uint8_t>>> g_inbound;
+
+	std::deque<std::string> g_logLines;
+
+	Clock::time_point g_epoch;
+	GameState g_state = GameState::Waiting;
+	std::map<int, Slot> g_slots; // by house
+	Clock::time_point g_firstHello {};
+
+	int g_baseFrame = 0;
+	int g_fps = 60;
+	int g_nominalFps = 60;
+	double g_currentFps = 60;
+	int g_rateBaseFrame = 0;
+	Clock::time_point g_rateBaseTime {};
+	Clock::time_point g_lastRateChange {};
+	Clock::time_point g_allCaughtUpSince {};
+	bool g_minorityRemoved = false;
+	int g_closedThrough = -1;
+
+	std::vector<EventFrame> g_eventFrames;
+	long long g_totalBlobs = 0;
+
+	std::map<int, std::map<int, uint32_t>> g_crcs; // frame -> house -> crc
+	int g_lastComparedFrame = -1;
+	int g_desyncCount = 0;
+	int g_firstDesyncFrame = -1;
+
+	std::vector<Ctrl> g_ctrls;
+	uint16_t g_nextCtrlId = 1;
+	Clock::time_point g_lastStatus {};
+	Clock::time_point g_lastSummary {};
+
+	std::vector<Delayed> g_delayed;
+	std::vector<HeldCommand> g_held;
+
+	// ---------------------------------------------------------------- helpers
+
+	void LogLine(const std::string& s)
+	{
+		if (g_logLines.size() < 1000)
+			g_logLines.push_back(s);
+	}
+
+	void LogF(const char* fmt, ...)
+	{
+		char buf[512];
+		va_list args;
+		va_start(args, fmt);
+		vsnprintf(buf, sizeof(buf), fmt, args);
+		va_end(args);
+		LogLine(std::string("[V5Host] ") + buf);
+	}
+
+	uint32_t NowMs()
+	{
+		return (uint32_t)std::chrono::duration_cast<Ms>(Clock::now() - g_epoch).count();
+	}
+
+	double Seconds(Clock::duration d)
+	{
+		return std::chrono::duration<double>(d).count();
+	}
+
+	Clock::time_point Due(int frame)
+	{
+		const auto period = std::chrono::duration<double>(1.0 / g_currentFps);
+		return g_rateBaseTime + std::chrono::duration_cast<Clock::duration>(period * (frame - g_rateBaseFrame));
+	}
+
+	void SetRate(double fps)
+	{
+		const int next = g_closedThrough + 1;
+		const auto anchor = Due(next);
+		g_rateBaseFrame = next;
+		g_rateBaseTime = anchor;
+		g_currentFps = fps;
+	}
+
+	void Send(int peer, const uint8_t* data, int len)
+	{
+		if (g_send)
+			g_send(peer, data, len);
+	}
+
+	void AddCtrl(uint8_t type, std::vector<uint8_t> payload, int sends = 40)
+	{
+		g_ctrls.push_back({ g_nextCtrlId++, type, std::move(payload), sends });
+		if (g_nextCtrlId == 0)
+			g_nextCtrlId = 1;
+	}
+
+	void AddNotice(const std::string& text)
+	{
+		LogF("NOTICE %s", text.c_str());
+		const std::string clipped = text.size() > 200 ? text.substr(0, 200) : text;
+		AddCtrl(CtrlNotice, std::vector<uint8_t>(clipped.begin(), clipped.end()));
+	}
+
+	// The most command bytes one frame can hold: a DOWN can't split a frame, and must still have
+	// room for its header and the control block.
+	int FrameByteLimit()
+	{
+		return g_config.MaxDatagram - 360;
+	}
+
+	int Assign(uint8_t house, std::vector<uint8_t> blob)
+	{
+		// The open frame, or a later one if it is full: a blob spills into the next frame rather
+		// than making one too big to send. Frames stay in the order the blobs arrived.
+		int open = g_closedThrough + 1;
+		if (!g_eventFrames.empty() && g_eventFrames.back().Frame >= open)
+		{
+			open = g_eventFrames.back().Frame;
+			if (g_eventFrames.back().Bytes + 3 + (int)blob.size() > FrameByteLimit())
+				++open;
+		}
+
+		if (g_eventFrames.empty() || g_eventFrames.back().Frame != open)
+			g_eventFrames.push_back({ open, {}, 0 });
+
+		auto& frame = g_eventFrames.back();
+		frame.Bytes += 3 + (int)blob.size();
+		frame.Blobs.emplace_back(house, std::move(blob));
+		++g_totalBlobs;
+		return open;
+	}
+
+	size_t FirstEventFrameAfter(int after)
+	{
+		size_t lo = 0, hi = g_eventFrames.size();
+		while (lo < hi)
+		{
+			const size_t mid = (lo + hi) / 2;
+			if (g_eventFrames[mid].Frame <= after)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		return lo;
+	}
+
+	Slot* SlotOfPeer(int peer)
+	{
+		for (auto& [house, slot] : g_slots)
+		{
+			if (slot.Peer == peer)
+				return &slot;
+		}
+		return nullptr;
+	}
+
+	// The host's own commands wait as long as the others' take to arrive, so nobody gets an edge
+	// from hosting.
+	int HostDelayMs()
+	{
+		if (g_config.HostDelayMs >= 0)
+			return g_config.HostDelayMs;
+
+		int sum = 0, count = 0;
+		for (auto& [house, slot] : g_slots)
+		{
+			if (slot.Peer != V5Host::LocalPeer && slot.Active() && slot.RttMs >= 0)
+			{
+				sum += slot.RttMs;
+				++count;
+			}
+		}
+		return count ? std::min(500, sum / count) : 0;
+	}
+
+	// ---------------------------------------------------------------- send
+
+	void SendWelcome(const Slot& slot)
+	{
+		uint8_t buf[64];
+		Writer w { buf, sizeof(buf) };
+		w.Header(MsgWelcome);
+		w.U32(g_config.GameId);
+		w.U8((uint8_t)slot.House);
+		w.U8((uint8_t)g_state);
+		uint8_t joined = 0, ready = 0;
+		for (auto& [house, s] : g_slots)
+		{
+			joined += s.Joined ? 1 : 0;
+			ready += s.Ready ? 1 : 0;
+		}
+		w.U8(joined);
+		w.U8(ready);
+		w.U8((uint8_t)g_config.ExpectedPlayers);
+		w.U32((uint32_t)g_baseFrame);
+		w.U16((uint16_t)g_fps);
+		Send(slot.Peer, buf, w.len);
+	}
+
+	void SendError(int peer, uint8_t code, const char* message)
+	{
+		uint8_t buf[300];
+		Writer w { buf, sizeof(buf) };
+		w.Header(MsgError);
+		w.U32(g_config.GameId);
+		w.U8(code);
+		const uint8_t n = (uint8_t)std::min<size_t>(strlen(message), 255);
+		w.U8(n);
+		w.Bytes(message, n);
+		Send(peer, buf, w.len);
+	}
+
+	void SendDown(Slot& slot)
+	{
+		std::vector<uint8_t> buf(g_config.MaxDatagram);
+		Writer w { buf.data(), (int)buf.size() };
+		w.Header(MsgDown);
+		w.U32(g_config.GameId);
+		w.U32(++slot.DownSeq);
+		const int coverFrom = slot.RecvWatermark;
+		w.U32((uint32_t)coverFrom);
+		const int closedAt = w.len;
+		w.U32(0); // closedThrough, patched below
+		w.U32(slot.NextCmdSeq - 1);
+
+		// Echo the client's clock for its RTT measurement.
+		uint32_t holdMs = 0;
+		if (slot.LastClientTimeAt != Clock::time_point {})
+			holdMs = (uint32_t)std::min<long long>(65535, std::chrono::duration_cast<Ms>(Clock::now() - slot.LastClientTimeAt).count());
+		w.U32(slot.LastClientTime);
+		w.U16((uint16_t)holdMs);
+		w.U32(NowMs());
+		w.U16((uint16_t)std::lround(g_currentFps));
+		w.U8(g_state == GameState::Ended ? 1 : 0);
+
+		// Frames: everything the client has not acknowledged, oldest first. Room is kept for the
+		// control block so a burst of commands can never crowd out a notice.
+		int ctrlBytes = 0;
+		for (auto& c : g_ctrls)
+			ctrlBytes += 5 + (int)c.Payload.size();
+		const int ctrlReserve = std::min(300, ctrlBytes);
+
+		const int countAt = w.len;
+		w.U16(0);
+		uint16_t frames = 0;
+		int closedThrough = g_closedThrough;
+		for (size_t i = FirstEventFrameAfter(coverFrom); i < g_eventFrames.size(); ++i)
+		{
+			const auto& f = g_eventFrames[i];
+			if (f.Frame > g_closedThrough)
+				break;
+
+			const int need = 5 + f.Bytes;
+			if (w.Free() - ctrlReserve - 1 < need)
+			{
+				// Out of room: only claim the frames before this one.
+				closedThrough = f.Frame - 1;
+				break;
+			}
+
+			w.U32((uint32_t)f.Frame);
+			w.U8((uint8_t)f.Blobs.size());
+			for (auto& [house, blob] : f.Blobs)
+			{
+				w.U8(house);
+				w.U16((uint16_t)blob.size());
+				w.Bytes(blob.data(), (int)blob.size());
+			}
+			++frames;
+		}
+		w.PatchU16(countAt, frames);
+		w.PatchU32(closedAt, (uint32_t)closedThrough);
+
+		const int ctrlCountAt = w.len;
+		w.U8(0);
+		uint8_t ctrls = 0;
+		for (auto& c : g_ctrls)
+		{
+			if (w.Free() < 5 + (int)c.Payload.size())
+				break;
+			w.U8(c.Type);
+			w.U16(c.Id);
+			w.U16((uint16_t)c.Payload.size());
+			w.Bytes(c.Payload.data(), (int)c.Payload.size());
+			++ctrls;
+		}
+		buf[ctrlCountAt] = ctrls;
+
+		Send(slot.Peer, buf.data(), w.len);
+
+		// The host's own client needs no copies: it is on this machine.
+		if (slot.Peer != V5Host::LocalPeer)
+		{
+			for (int i = 1; i < slot.Copies; ++i)
+				g_delayed.push_back({ Clock::now() + Ms(i * CopySpacingMs), slot.Peer, std::vector<uint8_t>(buf.begin(), buf.begin() + w.len) });
+		}
+	}
+
+	// ---------------------------------------------------------------- start / exit
+
+	void ExitSlot(Slot& slot, const std::string& reason, bool announce)
+	{
+		if (slot.Exited)
+			return;
+
+		slot.Exited = true;
+		slot.ExitReason = reason;
+
+		if (g_state == GameState::Running && slot.House >= 0)
+		{
+			const int frame = Assign((uint8_t)slot.House, ExitBlob);
+			LogF("EXIT injected for house %d at frame %d: %s", slot.House, frame, reason.c_str());
+		}
+
+		if (announce)
+			AddNotice(slot.Name + " " + reason);
+	}
+
+	void EndGame(const char* reason)
+	{
+		if (g_state == GameState::Ended)
+			return;
+
+		g_state = GameState::Ended;
+		LogF("END at frame %d: %s (blobs %lld, desyncs %d)", g_closedThrough, reason, g_totalBlobs, g_desyncCount);
+	}
+
+	template <typename Get>
+	std::string Mismatch(const std::vector<Slot*>& slots, Get get, const char* what)
+	{
+		std::map<uint32_t, std::vector<Slot*>> groups;
+		for (auto* s : slots)
+			groups[get(*s)].push_back(s);
+		if (groups.size() <= 1)
+			return {};
+
+		const auto largest = std::max_element(groups.begin(), groups.end(),
+			[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
+		std::string odd;
+		for (auto& [value, members] : groups)
+		{
+			if (&members == &largest->second)
+				continue;
+			for (auto* s : members)
+				odd += (odd.empty() ? "" : ", ") + s->Name;
+		}
+		return std::string(what) + " mismatch: " + odd + " differ from the others";
+	}
+
+	void TryStart(bool force)
+	{
+		std::vector<Slot*> joined;
+		for (auto& [house, slot] : g_slots)
+		{
+			if (slot.Joined && slot.Ready)
+				joined.push_back(&slot);
+		}
+
+		const bool allReady = (int)joined.size() >= g_config.ExpectedPlayers;
+		if ((!allReady && !force) || joined.empty())
+			return;
+
+		// Everyone must run the same scenario with the same rules.
+		std::string mismatch = Mismatch(joined, [](const Slot& s) { return s.ScenarioCrc; }, "scenario");
+		if (mismatch.empty())
+			mismatch = Mismatch(joined, [](const Slot& s) { return s.ContentKey; }, "game files");
+		if (mismatch.empty())
+			mismatch = Mismatch(joined, [](const Slot& s) { return s.StartFrame; }, "start frame");
+		if (mismatch.empty())
+			mismatch = Mismatch(joined, [](const Slot& s) { return (uint32_t)s.ReportedFps; }, "game speed");
+
+		if (!mismatch.empty())
+		{
+			LogF("START REFUSED: %s", mismatch.c_str());
+			AddCtrl(CtrlStartRefused, std::vector<uint8_t>(mismatch.begin(), mismatch.end()), 1000);
+			EndGame(("start refused: " + mismatch).c_str());
+			for (int i = 0; i < 5; ++i)
+			{
+				for (auto* s : joined)
+					SendDown(*s);
+			}
+			return;
+		}
+
+		// The game's own frame rate is the clock rate; it is sync-critical in the game, so every
+		// player reports the same one.
+		const int fps = joined[0]->ReportedFps;
+		if (fps >= 10 && fps <= 60)
+		{
+			g_fps = fps;
+			g_nominalFps = fps;
+			g_currentFps = fps;
+		}
+
+		g_baseFrame = (int)joined[0]->StartFrame;
+		g_closedThrough = g_baseFrame - 1;
+		g_rateBaseFrame = g_baseFrame;
+		g_rateBaseTime = Clock::now() + Ms(50);
+		g_state = GameState::Running;
+
+		for (auto& [house, slot] : g_slots)
+		{
+			slot.RecvWatermark = g_baseFrame - 1;
+			for (auto& blob : slot.PendingBeforeStart)
+				Assign((uint8_t)slot.House, std::move(blob));
+			slot.PendingBeforeStart.clear();
+		}
+
+		LogF("START base frame %d, %d/%d players, %d fps", g_baseFrame, (int)joined.size(), g_config.ExpectedPlayers, g_fps);
+
+		for (auto& [house, slot] : g_slots)
+		{
+			if (!slot.Joined || !slot.Ready)
+				ExitSlot(slot, "did not load in time", true);
+		}
+
+		for (auto* s : joined)
+			SendWelcome(*s);
+	}
+
+	// ---------------------------------------------------------------- receive
+
+	void HandleHello(int peer, Reader& r)
+	{
+		const uint32_t gameId = r.U32();
+		r.U8();  // slot: the host goes by house
+		r.U64(); // token: the host goes by the connection a datagram came on
+		const uint16_t version = r.U16();
+		const uint8_t flags = r.U8();
+		const uint8_t house = r.U8();
+		const uint32_t startFrame = r.U32();
+		const uint32_t scenarioCrc = r.U32();
+		const uint32_t contentKey = r.U32();
+		const uint16_t fps = r.U16();
+		const uint8_t mapCount = r.U8();
+		for (int i = 0; i < mapCount && r.ok; ++i)
+		{
+			r.U8();
+			r.U8();
+		}
+		const uint8_t nameLen = r.U8();
+		const uint8_t* name = r.Bytes(nameLen);
+		if (!r.ok || gameId != g_config.GameId)
+			return;
+
+		if (version != ProtocolVersion)
+		{
+			SendError(peer, 1, "Protocol version mismatch");
+			return;
+		}
+
+		if (g_state == GameState::Ended)
+		{
+			SendError(peer, 6, "Game has ended");
+			return;
+		}
+
+		const auto now = Clock::now();
+		if (g_firstHello == Clock::time_point {})
+			g_firstHello = now;
+
+		auto it = g_slots.find(house);
+		if (it == g_slots.end())
+		{
+			if (g_state == GameState::Running)
+			{
+				SendError(peer, 7, "Game already started");
+				LogF("Refused a late HELLO for house %d from peer %d", house, peer);
+				return;
+			}
+			it = g_slots.emplace(house, Slot {}).first;
+			it->second.House = house;
+		}
+
+		Slot& slot = it->second;
+		const bool firstJoin = !slot.Joined;
+		slot.Peer = peer;
+		slot.LastHeard = now;
+		slot.Joined = true;
+		slot.StartFrame = startFrame;
+		slot.ScenarioCrc = scenarioCrc;
+		slot.ContentKey = contentKey;
+		slot.ReportedFps = fps;
+		slot.Name.assign(reinterpret_cast<const char*>(name), nameLen);
+
+		const bool wasReady = slot.Ready;
+		slot.Ready = (flags & HelloFlagReady) != 0;
+
+		if (firstJoin)
+			LogF("HELLO house %d '%s' from peer %d", house, slot.Name.c_str(), peer);
+		if (slot.Ready && !wasReady)
+			LogF("READY house %d startFrame=%u scenarioCrc=%08X contentKey=%08X fps=%u", house, startFrame, scenarioCrc, contentKey, fps);
+
+		SendWelcome(slot);
+
+		if (g_state == GameState::Waiting)
+			TryStart(false);
+	}
+
+	void HandleUp(int peer, Reader& r)
+	{
+		const uint32_t gameId = r.U32();
+		r.U8();
+		r.U64();
+		const uint32_t upSeq = r.U32();
+		const int recvWatermark = (int)r.U32();
+		const int execFrame = (int)r.U32();
+		const uint32_t clientTime = r.U32();
+		const uint32_t echoServerTime = r.U32();
+		const uint16_t echoHold = r.U16();
+		const uint32_t downRecv = r.U32();
+		const uint32_t downLost = r.U32();
+		const uint16_t behind = r.U16();
+		const uint16_t logicX10 = r.U16();
+		const uint16_t renderX10 = r.U16();
+		const uint8_t flags = r.U8();
+		if (!r.ok || gameId != g_config.GameId)
+			return;
+
+		Slot* pSlot = SlotOfPeer(peer);
+		if (!pSlot || !pSlot->Joined || pSlot->Exited)
+			return;
+
+		Slot& slot = *pSlot;
+		const auto now = Clock::now();
+		slot.LastHeard = now;
+		if (slot.DisconnectNotified || slot.UnstableNotified)
+		{
+			AddNotice(slot.Name + " reconnected");
+			slot.DisconnectNotified = false;
+			slot.UnstableNotified = false;
+		}
+
+		if (slot.UpReceived > 0 && upSeq > slot.LastUpSeq + 1)
+			slot.UpLost += upSeq - slot.LastUpSeq - 1;
+		if (upSeq > slot.LastUpSeq)
+			slot.LastUpSeq = upSeq;
+		++slot.UpReceived;
+
+		if (recvWatermark > slot.RecvWatermark)
+			slot.RecvWatermark = std::min(recvWatermark, g_closedThrough);
+		slot.ExecFrame = execFrame;
+		slot.Behind = behind;
+		slot.LogicX10 = logicX10;
+		slot.RenderX10 = renderX10;
+		slot.UpFlags = flags;
+		if (flags & UpFlagCatchingUp)
+			++slot.CatchUpReports;
+		if (flags & UpFlagStalled)
+			++slot.StallReports;
+		slot.ClientDownRecv = downRecv;
+		slot.ClientDownLost = downLost;
+		slot.LastClientTime = clientTime;
+		slot.LastClientTimeAt = now;
+
+		if (echoServerTime != 0)
+		{
+			const long long rtt = (long long)(NowMs() - echoServerTime) - echoHold;
+			if (rtt >= 0 && rtt < 5000)
+				slot.RttMs = slot.RttMs < 0 ? (int)rtt : (int)((slot.RttMs * 7 + rtt) / 8);
+		}
+
+		// Commands: every unacknowledged blob, oldest first.
+		const uint32_t firstSeq = r.U32();
+		const uint8_t count = r.U8();
+		for (int i = 0; i < count && r.ok; ++i)
+		{
+			const uint16_t len = r.U16();
+			const uint8_t* bytes = r.Bytes(len);
+			if (!r.ok)
+				break;
+
+			const uint32_t seq = firstSeq + (uint32_t)i;
+			if (seq != slot.NextCmdSeq)
+				continue;
+
+			++slot.NextCmdSeq;
+			std::vector<uint8_t> blob(bytes, bytes + len);
+			slot.CommandBytes += len;
+
+			if (g_state != GameState::Running)
+			{
+				slot.PendingBeforeStart.push_back(std::move(blob));
+			}
+			else if (slot.Peer == V5Host::LocalPeer && HostDelayMs() > 0)
+			{
+				g_held.push_back({ now + Ms(HostDelayMs()), std::move(blob) });
+			}
+			else
+			{
+				Assign((uint8_t)slot.House, std::move(blob));
+				++slot.CommandsAssigned;
+			}
+		}
+
+		// CRCs for executed frames.
+		if (r.ok && r.Remaining() >= 5)
+		{
+			const int fromFrame = (int)r.U32();
+			const uint8_t crcCount = r.U8();
+			for (int i = 0; i < crcCount && r.ok; ++i)
+			{
+				const uint32_t crc = r.U32();
+				if (!r.ok)
+					break;
+				const int f = fromFrame + i;
+				if (f <= g_lastComparedFrame)
+					continue;
+				g_crcs[f][slot.House] = crc;
+				slot.MaxCrcFrame = std::max(slot.MaxCrcFrame, f);
+			}
+		}
+	}
+
+	void HandleBye(int peer, Reader& r)
+	{
+		r.U32();
+		r.U8();
+		r.U64();
+		const uint8_t reason = r.U8();
+		if (!r.ok)
+			return;
+
+		Slot* pSlot = SlotOfPeer(peer);
+		if (!pSlot || pSlot->Exited)
+			return;
+
+		LogF("BYE house %d reason %u", pSlot->House, reason);
+		ExitSlot(*pSlot, reason == 0 ? "left the game" : "left the game (reason " + std::to_string(reason) + ")", true);
+	}
+
+	void HandleDatagram(int peer, const uint8_t* data, int len)
+	{
+		Reader r { data, len };
+		if (r.U32() != Magic)
+			return;
+
+		switch (r.U8())
+		{
+		case MsgHello: HandleHello(peer, r); break;
+		case MsgUp: HandleUp(peer, r); break;
+		case MsgBye: HandleBye(peer, r); break;
+		default: break;
+		}
+	}
+
+	// ---------------------------------------------------------------- housekeeping
+
+	void CompareCrcs()
+	{
+		std::vector<Slot*> active;
+		for (auto& [house, slot] : g_slots)
+		{
+			if (slot.Active())
+				active.push_back(&slot);
+		}
+
+		if (active.size() < 2)
+		{
+			g_crcs.clear();
+			return;
+		}
+
+		int upTo = INT32_MAX;
+		for (auto* s : active)
+			upTo = std::min(upTo, s->MaxCrcFrame);
+
+		for (int f = g_lastComparedFrame + 1; f <= upTo; ++f)
+		{
+			auto it = g_crcs.find(f);
+			if (it == g_crcs.end())
+				continue;
+
+			std::vector<std::pair<int, uint32_t>> reported;
+			for (auto& [house, crc] : it->second)
+			{
+				auto s = g_slots.find(house);
+				if (s != g_slots.end() && s->second.Active())
+					reported.emplace_back(house, crc);
+			}
+			g_crcs.erase(it);
+
+			if (reported.size() < 2)
+				continue;
+
+			bool same = true;
+			for (auto& [house, crc] : reported)
+				same &= crc == reported[0].second;
+			if (same)
+				continue;
+
+			++g_desyncCount;
+			if (g_firstDesyncFrame < 0)
+				g_firstDesyncFrame = f;
+
+			std::map<uint32_t, std::vector<int>> groups;
+			for (auto& [house, crc] : reported)
+				groups[crc].push_back(house);
+
+			if (g_desyncCount <= 5 || g_desyncCount % 600 == 0)
+			{
+				std::string detail;
+				for (auto& [crc, houses] : groups)
+				{
+					char part[32];
+					snprintf(part, sizeof(part), "%s%08X:", detail.empty() ? "" : "; ", crc);
+					detail += part;
+					for (int h : houses)
+						detail += " " + g_slots[h].Name;
+				}
+				LogF("DESYNC at frame %d (#%d): %s", f, g_desyncCount, detail.c_str());
+			}
+
+			if (g_desyncCount <= 3 || g_desyncCount % 600 == 0)
+			{
+				std::vector<uint8_t> payload(4 + 1 + reported.size() * 5);
+				Writer w { payload.data(), (int)payload.size() };
+				w.U32((uint32_t)f);
+				w.U8((uint8_t)reported.size());
+				for (auto& [house, crc] : reported)
+				{
+					w.U8((uint8_t)house);
+					w.U32(crc);
+				}
+				AddCtrl(CtrlDesync, std::move(payload));
+			}
+
+			// With three or more players and a clear majority, the majority's game is the real
+			// one: remove the players who left it, so everyone else can keep playing.
+			const auto largest = std::max_element(groups.begin(), groups.end(),
+				[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
+			if (!g_minorityRemoved && reported.size() >= 3 && largest->second.size() * 2 > reported.size())
+			{
+				g_minorityRemoved = true;
+				for (auto& [crc, houses] : groups)
+				{
+					if (crc == largest->first)
+						continue;
+					for (int h : houses)
+					{
+						Slot& slot = g_slots[h];
+						LogF("Removing house %d '%s': out of sync with the majority since frame %d", h, slot.Name.c_str(), f);
+						AddCtrl(CtrlRemoved, { (uint8_t)h }, 240);
+						ExitSlot(slot, "went out of sync and was removed", true);
+						slot.FarewellUntil = Clock::now() + std::chrono::seconds(4);
+					}
+				}
+			}
+		}
+
+		if (upTo > g_lastComparedFrame)
+			g_lastComparedFrame = upTo;
+
+		if (g_crcs.size() > 4000)
+		{
+			const int cutoff = g_closedThrough - 2000;
+			g_crcs.erase(g_crcs.begin(), g_crcs.lower_bound(cutoff));
+		}
+	}
+
+	// Slows the clock when a player's computer can't keep up, and speeds it back up. A client's
+	// "behind" grows only when its machine is too slow; a network problem starves it instead.
+	void AdaptRate(Clock::time_point now)
+	{
+		const double fps = g_currentFps;
+		Slot* struggling = nullptr;
+		bool allCaughtUp = true;
+
+		for (auto& [house, s] : g_slots)
+		{
+			if (!s.Active() || s.DisconnectNotified)
+				continue;
+
+			if (s.Behind > 10)
+				allCaughtUp = false;
+
+			if (s.BehindSampledAt == Clock::time_point {} || now - s.BehindSampledAt >= std::chrono::seconds(3))
+			{
+				const bool growing = s.BehindSampledAt != Clock::time_point {} && s.Behind - s.BehindSampled > fps / 2;
+				const bool large = s.Behind > std::max(30.0, fps / 2);
+				if (growing && large && (!struggling || s.Behind > struggling->Behind))
+					struggling = &s;
+
+				s.BehindSampled = s.Behind;
+				s.BehindSampledAt = now;
+			}
+		}
+
+		if (!allCaughtUp)
+			g_allCaughtUpSince = {};
+		else if (g_allCaughtUpSince == Clock::time_point {})
+			g_allCaughtUpSince = now;
+
+		if (now - g_lastRateChange < std::chrono::seconds(5))
+			return;
+
+		if (struggling && fps > MinFps)
+		{
+			const double next = std::max<double>(MinFps, std::floor(fps * 0.85));
+			SetRate(next);
+			g_lastRateChange = now;
+			g_allCaughtUpSince = {};
+			LogF("RATE %.0f -> %.0f fps: house %d '%s' is %d frames behind and falling further back", fps, next,
+				struggling->House, struggling->Name.c_str(), struggling->Behind);
+			AddNotice("Game speed lowered to " + std::to_string((int)next) + " fps - " + struggling->Name + "'s computer can't keep up");
+			const uint16_t rate = (uint16_t)next;
+			AddCtrl(CtrlRate, { (uint8_t)(rate & 0xFF), (uint8_t)(rate >> 8) });
+			return;
+		}
+
+		if (fps < g_nominalFps && g_allCaughtUpSince != Clock::time_point {} && now - g_allCaughtUpSince >= std::chrono::seconds(20))
+		{
+			const double next = std::min<double>(g_nominalFps, std::ceil(fps * 1.1));
+			SetRate(next);
+			g_lastRateChange = now;
+			g_allCaughtUpSince = now;
+			LogF("RATE %.0f -> %.0f fps: everyone has kept up for 20 s", fps, next);
+			if (next >= g_nominalFps)
+				AddNotice("Game speed restored to " + std::to_string((int)next) + " fps");
+			const uint16_t rate = (uint16_t)next;
+			AddCtrl(CtrlRate, { (uint8_t)(rate & 0xFF), (uint8_t)(rate >> 8) });
+		}
+	}
+
+	void AdaptCopies()
+	{
+		for (auto& [house, s] : g_slots)
+		{
+			const uint32_t recv = s.ClientDownRecv - s.WindowRecvBase;
+			const uint32_t lost = s.ClientDownLost - s.WindowLostBase;
+			if (recv + lost < 200)
+				continue;
+
+			s.WindowRecvBase = s.ClientDownRecv;
+			s.WindowLostBase = s.ClientDownLost;
+
+			const double loss = lost / (double)(recv + lost);
+			const int copies = loss < 0.03 ? MinCopies : MaxCopies;
+			if (copies != s.Copies)
+			{
+				LogF("House %d downlink loss %.1f%% -> %d copies", s.House, loss * 100, copies);
+				s.Copies = copies;
+			}
+		}
+	}
+
+	std::vector<uint8_t> BuildStatus(Clock::time_point now)
+	{
+		std::vector<uint8_t> buf(1 + g_slots.size() * 10);
+		Writer w { buf.data(), (int)buf.size() };
+		w.U8((uint8_t)g_slots.size());
+		for (auto& [house, s] : g_slots)
+		{
+			const uint8_t state = s.Exited ? SlotExited
+				: s.DisconnectNotified ? SlotDisconnected
+				: s.UnstableNotified ? SlotUnstable
+				: SlotOk;
+			const long long silentMs = s.LastHeard == Clock::time_point {} ? 0
+				: std::chrono::duration_cast<Ms>(now - s.LastHeard).count();
+			w.U8((uint8_t)s.House);
+			w.U8((uint8_t)s.House);
+			w.U8(state);
+			w.U16((uint16_t)std::clamp(s.RttMs, 0, 65535));
+			w.U16((uint16_t)std::clamp(s.Behind, 0, 65535));
+			w.U16((uint16_t)std::clamp<long long>(silentMs, 0, 65535));
+			w.U8((uint8_t)s.Copies);
+		}
+		return buf;
+	}
+
+	void WriteSummary(bool final)
+	{
+		LogF("%s closed=%d blobs=%lld eventFrames=%d desyncs=%d firstDesync=%d fps=%.0f hostDelay=%dms",
+			final ? "FINAL" : "SUMMARY", g_closedThrough, g_totalBlobs, (int)g_eventFrames.size(), g_desyncCount,
+			g_firstDesyncFrame, g_currentFps, HostDelayMs());
+
+		for (auto& [house, s] : g_slots)
+		{
+			const double upLoss = s.UpReceived + s.UpLost == 0 ? 0 : 100.0 * s.UpLost / (s.UpReceived + s.UpLost);
+			const double downLoss = s.ClientDownRecv + s.ClientDownLost == 0 ? 0
+				: 100.0 * s.ClientDownLost / (s.ClientDownRecv + s.ClientDownLost);
+			LogF("  house %d '%s' peer=%d joined=%d exited=%d rtt=%dms upLoss=%.2f%% downLoss=%.2f%% copies=%d exec=%d "
+				"recv=%d behind=%d cmds=%lld catchup=%d stalls=%d", house, s.Name.c_str(), s.Peer, s.Joined, s.Exited,
+				s.RttMs, upLoss, downLoss, s.Copies, s.ExecFrame, s.RecvWatermark, s.Behind, s.CommandsAssigned,
+				s.CatchUpReports, s.StallReports);
+		}
+	}
+
+	void RunningHousekeeping(Clock::time_point now)
+	{
+		for (auto& [house, s] : g_slots)
+		{
+			if (!s.Active())
+				continue;
+
+			const double silent = Seconds(now - s.LastHeard);
+			if (silent > DisconnectSeconds)
+			{
+				LogF("House %d silent for %.1f s - removing", house, silent);
+				ExitSlot(s, "lost connection", true);
+			}
+			else if (silent > 5 && !s.DisconnectNotified)
+			{
+				s.DisconnectNotified = true;
+				AddNotice(s.Name + " is not responding (" + std::to_string(DisconnectSeconds) + " s until removal)");
+			}
+			else if (silent > 1.5 && !s.UnstableNotified)
+			{
+				s.UnstableNotified = true;
+				LogF("House %d silent for %.1f s", house, silent);
+			}
+		}
+
+		CompareCrcs();
+		AdaptRate(now);
+
+		if (now - g_lastStatus >= std::chrono::seconds(1))
+		{
+			g_lastStatus = now;
+			AddCtrl(CtrlStatus, BuildStatus(now), 8);
+			AdaptCopies();
+		}
+
+		if (now - g_lastSummary >= std::chrono::seconds(10))
+		{
+			g_lastSummary = now;
+			WriteSummary(false);
+		}
+
+		// Frames every client has confirmed are not needed any more.
+		int confirmed = INT32_MAX;
+		for (auto& [house, s] : g_slots)
+		{
+			if (s.Active())
+				confirmed = std::min(confirmed, s.RecvWatermark);
+		}
+		if (confirmed != INT32_MAX && !g_eventFrames.empty() && g_eventFrames.front().Frame < confirmed - 600)
+			g_eventFrames.erase(g_eventFrames.begin(), g_eventFrames.begin() + FirstEventFrameAfter(confirmed - 600));
+
+		bool anyActive = false;
+		for (auto& [house, s] : g_slots)
+			anyActive |= s.Active();
+		if (!anyActive)
+			EndGame("all players left");
+	}
+
+	void Housekeeping(Clock::time_point now)
+	{
+		if (g_state == GameState::Waiting)
+		{
+			// Resend WELCOME so a client whose first one was lost learns the state.
+			for (auto& [house, s] : g_slots)
+			{
+				if (s.Joined && now - s.LastHeard < std::chrono::seconds(10))
+					SendWelcome(s);
+			}
+
+			if (g_firstHello != Clock::time_point {} && now - g_firstHello > std::chrono::seconds(StartBarrierSeconds))
+			{
+				LogF("Start barrier timed out");
+				TryStart(true);
+			}
+		}
+		else if (g_state == GameState::Running)
+		{
+			RunningHousekeeping(now);
+		}
+	}
+
+	// ---------------------------------------------------------------- the clock
+
+	void TickLoop()
+	{
+		auto lastHousekeeping = Clock::now();
+
+		while (g_running.load())
+		{
+			std::deque<std::pair<int, std::vector<uint8_t>>> inbound;
+			{
+				std::lock_guard<std::mutex> in(g_inLock);
+				inbound.swap(g_inbound);
+			}
+
+			{
+				std::lock_guard<std::mutex> lock(g_lock);
+				const auto now = Clock::now();
+
+				for (auto& [peer, data] : inbound)
+					HandleDatagram(peer, data.data(), (int)data.size());
+
+				if (g_state == GameState::Running)
+				{
+					// The host's own commands, once they have waited as long as the others'.
+					for (auto it = g_held.begin(); it != g_held.end();)
+					{
+						if (now >= it->Due)
+						{
+							Slot* pLocal = SlotOfPeer(V5Host::LocalPeer);
+							if (pLocal && pLocal->Active())
+							{
+								Assign((uint8_t)pLocal->House, std::move(it->Blob));
+								++pLocal->CommandsAssigned;
+							}
+							it = g_held.erase(it);
+						}
+						else
+						{
+							++it;
+						}
+					}
+
+					auto due = Due(g_closedThrough + 1);
+					if (now >= due)
+					{
+						// Close every frame that is due: normally one, more only if this thread was
+						// starved, in which case one datagram covers them all.
+						int closed = 0;
+						while (now >= due && closed < 30)
+						{
+							++g_closedThrough;
+							++closed;
+							due = Due(g_closedThrough + 1);
+						}
+
+						if (closed > 3)
+							LogF("Tick thread late: closed %d frames at once", closed);
+
+						for (auto& [house, slot] : g_slots)
+						{
+							if (slot.Peer != -2 && (slot.Active() || now < slot.FarewellUntil))
+								SendDown(slot);
+						}
+
+						for (auto it = g_ctrls.begin(); it != g_ctrls.end();)
+						{
+							if (--it->SendsLeft <= 0)
+								it = g_ctrls.erase(it);
+							else
+								++it;
+						}
+					}
+				}
+
+				for (auto it = g_delayed.begin(); it != g_delayed.end();)
+				{
+					if (now >= it->Due)
+					{
+						Send(it->Peer, it->Data.data(), (int)it->Data.size());
+						it = g_delayed.erase(it);
+					}
+					else
+					{
+						++it;
+					}
+				}
+
+				if (now - lastHousekeeping >= Ms(100))
+				{
+					lastHousekeeping = now;
+					Housekeeping(now);
+				}
+			}
+
+			std::this_thread::sleep_for(Ms(1));
+		}
+	}
+}
+
+bool V5Host::Start(const Config& config, SendFn send)
+{
+	if (g_running.load())
+		return true;
+
+	std::lock_guard<std::mutex> lock(g_lock);
+	g_config = config;
+	g_send = send;
+	g_epoch = Clock::now();
+	g_state = GameState::Waiting;
+	g_slots.clear();
+	g_eventFrames.clear();
+	g_crcs.clear();
+	g_ctrls.clear();
+	g_delayed.clear();
+	g_held.clear();
+	g_closedThrough = -1;
+	g_lastComparedFrame = -1;
+	g_desyncCount = 0;
+	g_firstDesyncFrame = -1;
+	g_minorityRemoved = false;
+	g_firstHello = {};
+
+	g_running = true;
+	g_thread = std::thread(TickLoop);
+	LogF("sequencer started: game %08X, %d players, host delay %s", config.GameId, config.ExpectedPlayers,
+		config.HostDelayMs < 0 ? "auto" : std::to_string(config.HostDelayMs).c_str());
+	return true;
+}
+
+void V5Host::Stop()
+{
+	if (!g_running.load())
+		return;
+
+	{
+		std::lock_guard<std::mutex> lock(g_lock);
+		WriteSummary(true);
+		EndGame("host stopped");
+	}
+
+	g_running = false;
+	if (g_thread.joinable())
+		g_thread.join();
+}
+
+bool V5Host::IsRunning()
+{
+	return g_running.load();
+}
+
+void V5Host::Deliver(int peer, const uint8_t* data, int len)
+{
+	if (!g_running.load() || len <= 0 || len > 2048)
+		return;
+
+	std::lock_guard<std::mutex> in(g_inLock);
+	if (g_inbound.size() < 4096)
+		g_inbound.emplace_back(peer, std::vector<uint8_t>(data, data + len));
+}
+
+bool V5Host::PopLogLine(std::string& out)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (g_logLines.empty())
+		return false;
+	out = std::move(g_logLines.front());
+	g_logLines.pop_front();
+	return true;
+}

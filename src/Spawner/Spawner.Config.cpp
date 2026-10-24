@@ -132,6 +132,25 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		}
 	}
 
+	{ // V5 Options
+		const char* pV5Section = "V5";
+		if (pINI->GetSection(pV5Section))
+		{
+			V5Enabled      = pINI->ReadBool(pV5Section, "Enabled", V5Enabled);
+			pINI->ReadString(pV5Section, "ServerIp", V5ServerIp, V5ServerIp, sizeof(V5ServerIp));
+			V5ServerPort   = pINI->ReadInteger(pV5Section, "ServerPort", V5ServerPort);
+			V5GameId       = (unsigned int)pINI->ReadInteger(pV5Section, "GameId", (int)V5GameId);
+			V5Slot         = pINI->ReadInteger(pV5Section, "Slot", V5Slot);
+			pINI->ReadString(pV5Section, "Token", V5Token, V5Token, sizeof(V5Token));
+			V5BufferFrames = pINI->ReadInteger(pV5Section, "BufferFrames", V5BufferFrames);
+
+			V5HostClocked  = pINI->ReadBool(pV5Section, "HostClocked", V5HostClocked);
+			V5HostDelayMs  = pINI->ReadInteger(pV5Section, "HostDelayMs", V5HostDelayMs);
+			if (INIClassExt::ReadString_WithoutAresHook(pINI, pV5Section, "Host", "", Main::readBuffer, sizeof(Main::readBuffer)) > 0)
+				MultiByteToWideChar(CP_UTF8, 0, Main::readBuffer, -1, V5Host, std::size(V5Host));
+		}
+	}
+
 	// Players Options
 	for (char i = 0; i < (char)std::size(Players); ++i)
 	{

@@ -1,0 +1,70 @@
+/**
+*  yrpp-spawner
+*
+*  Copyright(C) 2026-present CnCNet
+*
+*  This program is free software: you can redistribute it and/or modify
+*  it under the terms of the GNU General Public License as published by
+*  the Free Software Foundation, either version 3 of the License, or
+*  (at your option) any later version.
+*
+*  This program is distributed in the hope that it will be useful,
+*  but WITHOUT ANY WARRANTY; without even the implied warranty of
+*  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.See the
+*  GNU General Public License for more details.
+*
+*  You should have received a copy of the GNU General Public License
+*  along with this program.If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/**
+*  V5 - server-clocked lockstep.
+*
+*  In V5 mode the engine's peer lockstep is replaced wholesale. Queue_AI_Multiplayer is
+*  swapped for V5::QueueAI, which:
+*    - packs this player's new commands with the engine's own codec and sends them to the
+*      V5 server only (they are NOT put in our own DoList),
+*    - waits until the server has closed the current frame, then unpacks every closed frame's
+*      commands (ours included) into the DoList with the frame the server assigned,
+*    - executes the DoList as usual.
+*  Nobody waits for anybody else: the server's clock decides when a frame closes. A client that
+*  falls behind catches up by skipping renders and frame waits.
+*
+*  The engine's other peer traffic (chat, beacons, taunts) keeps using the engine socket and
+*  is relayed by the server; see V5Relay.cpp.
+*/
+
+#pragma once
+
+class V5
+{
+public:
+	// Set from spawn.ini [V5] Enabled.
+	static bool Enabled;
+
+	// Transport started for this game; cleared when the game ends.
+	static bool Active;
+
+	// The engine socket's chat relay is set up. Unlike Active it stays set after the game
+	// ends: the engine still talks to its peers on the way out, and with no V2/V3 tunnel
+	// configured those packets have nowhere else to go.
+	static bool RelayActive;
+
+	// Spawn-time settings.
+	static char ServerIp[64];
+	static int ServerPort;
+	static unsigned int GameId;
+	static int Slot;
+	static unsigned long long Token;
+	static int BufferFrames;
+
+	static void Init();
+	static void QueueAI();
+	static void OnAfterMainLoop();
+	static void Shutdown(int reason);
+
+	// Pacing: frames available but not yet executed beyond the playout buffer.
+	static bool SkipFrameWait();
+	static bool SkipRender();
+	static void NoteRenderCost(int microseconds);
+};
