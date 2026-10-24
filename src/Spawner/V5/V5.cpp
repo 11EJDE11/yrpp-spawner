@@ -22,6 +22,7 @@
 #include "V5HostClocked.h"
 
 #include <Spawner/Spawner.h>
+#include <Spawner/ProtocolZero.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 
@@ -61,6 +62,7 @@ unsigned int V5::GameId = 0;
 int V5::Slot = 0;
 unsigned long long V5::Token = 0;
 int V5::BufferFrames = 1;
+int V5::StartFrame = 0;
 
 namespace
 {
@@ -160,6 +162,77 @@ namespace
 	int g_blobsSent = 0;
 	int g_blobsReceived = 0;
 	int g_eventsInjected = 0;
+
+	// A game that switches from the lockstep: the orders kept for V5, and whether it has switched.
+	std::vector<EventClass> g_heldForSwitch;
+	bool g_switched = false;
+
+	// The lockstep's own bookkeeping events, which mean nothing to V5.
+	bool IsLockstepBookkeeping(const EventClass& event)
+	{
+		switch (static_cast<int>(event.Type))
+		{
+		case 0x00: // EMPTY
+		case 0x19: // FRAMESYNC
+		case 0x1B: // RESPONSE_TIME
+		case 0x1C: // FRAMEINFO
+		case 0x20: // TIMING
+		case 0x21: // PROCESS_TIME
+		case 0x25: // MEGAFRAMEINFO
+		case 0x26: // PACKETTIMING
+		case 0x30: // the spawner's ResponseTime2
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// Frame StartFrame, before anything of V5's runs: the lockstep has executed every frame
+	// before it, so what is left of it goes, and V5 starts from there.
+	void SwitchFromLockstep(int frame)
+	{
+		// What the lockstep had queued for this frame or later (FRAMEINFOs and the like).
+		auto& doList = EventClass::DoList;
+		std::vector<EventClass> keep;
+		int dropped = 0;
+		int droppedOrders = 0;
+		for (int i = 0; i < doList.Count; ++i)
+		{
+			const auto& event = doList[i];
+			if ((int)event.Frame < frame)
+			{
+				keep.push_back(event);
+				continue;
+			}
+
+			++dropped;
+			// Only the lockstep's bookkeeping should be left: an order this late means a player went
+			// on sending orders through the lockstep past the point where it held them back.
+			if (!IsLockstepBookkeeping(event) && ++droppedOrders <= 10)
+			{
+				Debug::Log("[V5] WARNING: dropped an order at the switch: type %d from house %d for frame %u\n",
+					(int)event.Type, (int)event.HouseIndex, event.Frame);
+			}
+		}
+		doList.Init();
+		for (auto& event : keep)
+			doList.Add(event);
+
+		// The order codec reuses unit lists it has sent before. In the lockstep this player never
+		// decoded its own; in V5 it does, so start from no reused lists, as a new game does.
+		std::memset(reinterpret_cast<void*>(0xAFA338), 0, 8 * sizeof(int)); // SendPacketTheirFrames
+		std::memset(reinterpret_cast<void*>(0xAFA42C), 0, 8 * sizeof(int)); // SendPacketMyFrames
+
+		V5::ApplyEngineSettings();
+
+		for (auto& event : g_heldForSwitch)
+			EventClass::OutList.Add(event);
+
+		Debug::Log("[V5] switched from the lockstep at frame %d: dropped %d of its queued events, %d orders kept for V5\n",
+			frame, dropped, (int)g_heldForSwitch.size());
+		g_heldForSwitch.clear();
+		g_switched = true;
+	}
 
 	std::wstring Widen(const std::string& s)
 	{
@@ -715,10 +788,55 @@ void V5::Init()
 	Debug::Log("[V5] enabled: server %s:%d game %08X slot %d buffer %d frame(s)\n", ServerIp, ServerPort, GameId, Slot, BufferFrames);
 }
 
+bool V5::Running()
+{
+	return Active && (int)Unsorted::CurrentFrame >= StartFrame;
+}
+
+void V5::ApplyEngineSettings()
+{
+	// The whole of Queue_AI_Multiplayer is replaced, so none of the latency machinery runs. The
+	// frame rate is fixed for the game: it is sync-critical and only the sequencer's clock varies
+	// the pace. Set on every machine at the same frame, so the game stays in step.
+	ProtocolZero::Enable = false;
+	Game::Network::FrameSendRate = 1;
+	Game::Network::MaxAhead = 2;
+	const int speed = Spawner::GetConfig()->GameSpeed;
+	Game::Network::RequestedFPS = speed <= 0 ? 60 : speed == 1 ? 45 : 60 / speed;
+}
+
+void V5::BeforeSwitch()
+{
+	// An order sent now executes MaxAhead frames on, once the next send comes round. From the point
+	// where that could be the switch frame or later, orders are kept for V5; keeping one a little
+	// early only costs it a few frames, the same for everyone, as no one else ever gets it.
+	const int frame = Unsorted::CurrentFrame;
+	if (frame + Game::Network::MaxAhead + Game::Network::FrameSendRate + 1 < StartFrame)
+		return;
+
+	auto& outList = EventClass::OutList;
+	int kept = 0;
+	for (int i = 0; i < outList.Count; ++i)
+	{
+		if (!IsLockstepBookkeeping(outList[i]))
+		{
+			g_heldForSwitch.push_back(outList[i]);
+			++kept;
+		}
+	}
+	outList.Init();
+
+	if (kept)
+		Debug::Log("[V5] frame %d: kept %d orders for V5, which takes over at frame %d\n", frame, kept, StartFrame);
+}
+
 void V5::QueueAI()
 {
 	if (g_failed)
 		return;
+
+	if (StartFrame > 0 && !g_switched)
+		SwitchFromLockstep(Unsorted::CurrentFrame);
 
 	DrainNetLog();
 
@@ -909,6 +1027,13 @@ DEFINE_HOOK(0x6475F0, QueueAIMultiplayer_V5, 0x5)
 	if (!V5::Active)
 		return 0;
 
+	// A host-clocked game can start in the lockstep and switch later.
+	if (!V5::Running())
+	{
+		V5::BeforeSwitch();
+		return 0;
+	}
+
 	V5::QueueAI();
 	return Return;
 }
@@ -921,7 +1046,7 @@ DEFINE_HOOK(0x648350, WaitToExit_V5, 0x5)
 {
 	enum { Return = 0x648340 };
 
-	if (!V5::Enabled || (!V5::RelayActive && !V5HostClocked::Enabled))
+	if (!V5::Enabled || (!V5::RelayActive && !V5HostClocked::Enabled) || (int)Unsorted::CurrentFrame < V5::StartFrame)
 		return 0;
 
 	Debug::Log("[V5] skipping the engine's end-of-game peer wait at frame %d\n", (int)Unsorted::CurrentFrame);

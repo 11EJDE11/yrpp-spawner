@@ -490,6 +490,7 @@ void Spawner::InitNetwork()
 	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled
 		&& (V5HostClocked::Enabled || (pSpawnerConfig->V5ServerIp[0] && pSpawnerConfig->V5GameId));
 	V5::BufferFrames = std::clamp(pSpawnerConfig->V5BufferFrames, 0, 10);
+	V5::StartFrame = V5HostClocked::Enabled ? std::max(0, pSpawnerConfig->V5StartFrame) : 0;
 	if (V5::Enabled && !V5HostClocked::Enabled)
 	{
 		// V5 owns the lockstep traffic; the engine socket only carries relayed chat, so it
@@ -584,17 +585,9 @@ void Spawner::InitNetwork()
 		Game::EnableMPSyncDebug = false;
 	}
 
-	if (V5::Enabled)
-	{
-		// The whole of Queue_AI_Multiplayer is replaced, so none of the latency machinery runs.
-		// The frame rate is fixed for the game: it is sync-critical and only the sequencer's
-		// clock varies the pace.
-		ProtocolZero::Enable = false;
-		Game::Network::FrameSendRate = 1;
-		Game::Network::MaxAhead = 2;
-		const int speed = pSpawnerConfig->GameSpeed;
-		Game::Network::RequestedFPS = speed <= 0 ? 60 : speed == 1 ? 45 : 60 / speed;
-	}
+	// A game that starts in the lockstep takes these at the switch instead.
+	if (V5::Enabled && V5::StartFrame <= 0)
+		V5::ApplyEngineSettings();
 
 	Game::Network::Init();
 

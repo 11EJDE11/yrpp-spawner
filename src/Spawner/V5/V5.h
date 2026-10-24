@@ -58,8 +58,23 @@ public:
 	static unsigned long long Token;
 	static int BufferFrames;
 
+	// The frame V5 takes over at: 0 for a game that is V5 from the start; later for one that
+	// starts in the engine's lockstep and switches (host-clocked games).
+	static int StartFrame;
+
+	// V5, not the engine's lockstep, is running this frame.
+	static bool Running();
+
+	// The engine settings V5 runs with in place of the lockstep's latency machinery: at the start,
+	// or at the switch.
+	static void ApplyEngineSettings();
+
 	static void Init();
 	static void QueueAI();
+
+	// Each frame before the switch, while the lockstep still runs: orders that it could no longer
+	// deliver before the switch are kept for V5 instead.
+	static void BeforeSwitch();
 	static void OnAfterMainLoop();
 	static void Shutdown(int reason);
 

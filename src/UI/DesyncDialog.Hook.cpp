@@ -245,7 +245,7 @@ DEFINE_HOOK(0x64C380, Execute_DoList_DesyncDialog, 0xA)
 	GET_STACK(CDTimerClass*, skip_crc, 0x8);
 
 	// A V5 game's FRAMEINFOs carry no CRC; its sequencer compares the players' CRCs itself.
-	if (V5::Active)
+	if (V5::Running())
 		return 0;
 
 	const bool in_skip_window = skip_crc && skip_crc->GetTimeLeft() != 0;
