@@ -190,7 +190,7 @@ public:
 	// Host-clocked: V5 with the host's spawner as the sequencer, through the game's own connections.
 	bool V5HostClocked;
 	wchar_t V5Host[20];   // the host's player name
-	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the others' mean round trip
+	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
 
 	// Players Options
 	PlayerConfig Players[8];

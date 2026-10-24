@@ -33,7 +33,7 @@ namespace V5HostClocked
 	extern bool IsHost;
 	extern int HostPeer;      // the host's index in the player addresses (ListAddress), when not the host
 	extern int Players;       // the host and every peer
-	extern int HostDelayMs;   // -1 = the others' mean round trip
+	extern int HostDelayMs;   // -1 = the best other player's round trip
 
 	// The socket the engine sends and receives on, as its socket calls pass it (V5Relay).
 	extern volatile int EngineSocket;
@@ -47,6 +47,9 @@ namespace V5HostClocked
 
 	// A datagram arrived from a peer. True if it was a V5 one, which is then not the engine's.
 	bool Divert(int peer, const char* datagram, int len);
+
+	// The sequencer announced that house is the host now (it handed over).
+	void OnNewHost(int house);
 
 	void DrainLog();
 }

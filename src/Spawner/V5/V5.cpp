@@ -452,6 +452,12 @@ namespace
 				g_startRefused = text;
 				break;
 			}
+			case 7: // a host-clocked game's host handed the sequencer over
+			{
+				if (!p.empty() && V5HostClocked::Enabled)
+					V5HostClocked::OnNewHost(p[0]);
+				break;
+			}
 			default:
 				break;
 			}
@@ -779,6 +785,11 @@ void V5::QueueAI()
 			V5Net::SetPacing(frame, 0, g_logicMsX10, g_renderMsX10, 2);
 			PumpWhileWaiting(waited);
 			DrainNetLog();
+
+			// A host-clocked game's host stops closing frames when it hands over, and says who the
+			// new host is in a control entry: it has to be read while waiting, too.
+			if (V5HostClocked::Enabled)
+				HandleCtrl();
 		}
 
 		const DWORD stalled = timeGetTime() - start;

@@ -46,6 +46,8 @@ namespace
 	constexpr uint8_t MsgHello = 0x01;
 	constexpr uint8_t MsgUp = 0x02;
 	constexpr uint8_t MsgBye = 0x03;
+	constexpr uint8_t MsgHandoverState = 0x05; // host -> successor, in parts
+	constexpr uint8_t MsgHandoverAck = 0x06;   // successor -> host
 	constexpr uint8_t MsgWelcome = 0x81;
 	constexpr uint8_t MsgDown = 0x82;
 	constexpr uint8_t MsgError = 0xA1;
@@ -56,6 +58,7 @@ namespace
 	constexpr uint8_t CtrlStartRefused = 4;
 	constexpr uint8_t CtrlRemoved = 5;
 	constexpr uint8_t CtrlRate = 6;
+	constexpr uint8_t CtrlNewHost = 7; // payload: the new host's house
 
 	constexpr uint8_t HelloFlagReady = 0x01;
 	constexpr uint8_t UpFlagCatchingUp = 0x01;
@@ -240,6 +243,22 @@ namespace
 	std::vector<Delayed> g_delayed;
 	std::vector<HeldCommand> g_held;
 
+	// Handing over, on the host: the clock is stopped and nothing more is assigned.
+	bool g_frozen = false;
+	int g_successor = -1;            // house
+	int g_successorPeer = -2;
+	std::vector<std::vector<uint8_t>> g_handoverParts;
+	Clock::time_point g_lastPartsSent {};
+	Clock::time_point g_lastFrozenDown {};
+	bool g_handoverAcked = false;
+	Clock::time_point g_handoverAckedAt {};
+
+	// Taking over, on the successor, before it runs: the parts so far.
+	std::mutex g_resumeLock;
+	std::map<int, std::vector<uint8_t>> g_resumeParts;
+	int g_resumeTotal = -1;
+	int g_resumeFrom = -2;
+
 	// ---------------------------------------------------------------- helpers
 
 	void LogLine(const std::string& s)
@@ -356,23 +375,20 @@ namespace
 		return nullptr;
 	}
 
-	// The host's own commands wait as long as the others' take to arrive, so nobody gets an edge
-	// from hosting.
+	// The host's own commands wait as long as the best-placed other player's take to arrive and
+	// come back: hosting gives no edge over the others, and no player far away makes it worse.
 	int HostDelayMs()
 	{
 		if (g_config.HostDelayMs >= 0)
 			return g_config.HostDelayMs;
 
-		int sum = 0, count = 0;
+		int best = -1;
 		for (auto& [house, slot] : g_slots)
 		{
-			if (slot.Peer != V5Host::LocalPeer && slot.Active() && slot.RttMs >= 0)
-			{
-				sum += slot.RttMs;
-				++count;
-			}
+			if (slot.Peer != V5Host::LocalPeer && slot.Active() && slot.RttMs >= 0 && (best < 0 || slot.RttMs < best))
+				best = slot.RttMs;
 		}
-		return count ? std::min(500, sum / count) : 0;
+		return best < 0 ? 0 : std::min(500, best);
 	}
 
 	// ---------------------------------------------------------------- send
@@ -762,6 +778,11 @@ namespace
 				slot.RttMs = slot.RttMs < 0 ? (int)rtt : (int)((slot.RttMs * 7 + rtt) / 8);
 		}
 
+		// Handing over: the successor takes the commands from here on, and the clients send them
+		// again until it has them.
+		if (g_frozen)
+			return;
+
 		// Commands: every unacknowledged blob, oldest first.
 		const uint32_t firstSeq = r.U32();
 		const uint8_t count = r.U8();
@@ -842,6 +863,28 @@ namespace
 		case MsgHello: HandleHello(peer, r); break;
 		case MsgUp: HandleUp(peer, r); break;
 		case MsgBye: HandleBye(peer, r); break;
+
+		case MsgHandoverAck:
+			if (g_frozen && peer == g_successorPeer && !g_handoverAcked)
+			{
+				g_handoverAcked = true;
+				g_handoverAckedAt = Clock::now();
+				LogF("HANDOVER: house %d has taken over; telling everyone", g_successor);
+				AddCtrl(CtrlNewHost, { (uint8_t)g_successor }, 300);
+			}
+			break;
+
+		case MsgHandoverState:
+		{
+			// A part sent again after this sequencer started from them: the ack was lost.
+			uint8_t ack[16];
+			Writer w { ack, sizeof(ack) };
+			w.Header(MsgHandoverAck);
+			w.U32(g_config.GameId);
+			Send(peer, ack, w.len);
+			break;
+		}
+
 		default: break;
 		}
 	}
@@ -1163,10 +1206,142 @@ namespace
 				TryStart(true);
 			}
 		}
-		else if (g_state == GameState::Running)
+		else if (g_state == GameState::Running && !g_frozen)
 		{
 			RunningHousekeeping(now);
 		}
+	}
+
+	// ---------------------------------------------------------------- handover
+
+	struct Bytes
+	{
+		std::vector<uint8_t> v;
+		void U8(uint8_t x) { v.push_back(x); }
+		void U16(uint16_t x) { U8((uint8_t)x); U8((uint8_t)(x >> 8)); }
+		void U32(uint32_t x) { U16((uint16_t)x); U16((uint16_t)(x >> 16)); }
+		void Raw(const void* p, size_t n) { auto b = (const uint8_t*)p; v.insert(v.end(), b, b + n); }
+	};
+
+	// The game as the successor needs it: the frames someone may not have yet, through the open
+	// one, each player's command count and where its client is, and the clock's rate.
+	std::vector<uint8_t> BuildSnapshot()
+	{
+		int oldest = g_closedThrough;
+		for (auto& [house, s] : g_slots)
+		{
+			if (s.Peer != V5Host::LocalPeer && s.Active())
+				oldest = std::min(oldest, s.RecvWatermark);
+		}
+
+		Bytes b;
+		b.U32((uint32_t)g_closedThrough);
+		b.U32((uint32_t)g_baseFrame);
+		b.U16((uint16_t)g_fps);
+		b.U16((uint16_t)g_nominalFps);
+		b.U16((uint16_t)std::lround(g_currentFps));
+		b.U32((uint32_t)g_lastComparedFrame);
+
+		b.U8((uint8_t)g_slots.size());
+		for (auto& [house, s] : g_slots)
+		{
+			b.U8((uint8_t)house);
+			b.U8((uint8_t)((s.Joined ? 1 : 0) | (s.Ready ? 2 : 0) | (s.Exited ? 4 : 0)));
+			b.U32(s.NextCmdSeq);
+			b.U32((uint32_t)s.RecvWatermark);
+			b.U16((uint16_t)std::clamp(s.RttMs, 0, 65535));
+			const uint8_t n = (uint8_t)std::min<size_t>(s.Name.size(), 60);
+			b.U8(n);
+			b.Raw(s.Name.data(), n);
+		}
+
+		const size_t first = FirstEventFrameAfter(oldest);
+		b.U16((uint16_t)(g_eventFrames.size() - first));
+		for (size_t i = first; i < g_eventFrames.size(); ++i)
+		{
+			auto& f = g_eventFrames[i];
+			b.U32((uint32_t)f.Frame);
+			b.U8((uint8_t)f.Blobs.size());
+			for (auto& [house, blob] : f.Blobs)
+			{
+				b.U8(house);
+				b.U16((uint16_t)blob.size());
+				b.Raw(blob.data(), blob.size());
+			}
+		}
+		return b.v;
+	}
+
+	bool LoadSnapshot(const std::vector<uint8_t>& data, int localHouse)
+	{
+		Reader r { data.data(), (int)data.size() };
+		const int closed = (int)r.U32();
+		const int base = (int)r.U32();
+		const int fps = r.U16();
+		const int nominal = r.U16();
+		const int current = r.U16();
+		const int compared = (int)r.U32();
+
+		std::map<int, Slot> slots;
+		const uint8_t slotCount = r.U8();
+		for (int i = 0; i < slotCount && r.ok; ++i)
+		{
+			Slot s;
+			s.House = r.U8();
+			const uint8_t flags = r.U8();
+			s.Joined = flags & 1;
+			s.Ready = (flags & 2) != 0;
+			s.Exited = (flags & 4) != 0;
+			s.NextCmdSeq = r.U32();
+			s.RecvWatermark = (int)r.U32();
+			s.RttMs = r.U16();
+			const uint8_t n = r.U8();
+			const uint8_t* name = r.Bytes(n);
+			if (!r.ok)
+				break;
+			s.Name.assign((const char*)name, n);
+			// Who the others are on this machine's connections is learnt from their HELLOs.
+			s.Peer = s.House == localHouse ? V5Host::LocalPeer : -2;
+			s.LastHeard = Clock::now();
+			slots[s.House] = std::move(s);
+		}
+
+		std::vector<EventFrame> frames;
+		const uint16_t frameCount = r.U16();
+		for (int i = 0; i < frameCount && r.ok; ++i)
+		{
+			EventFrame f { (int)r.U32(), {}, 0 };
+			const uint8_t blobs = r.U8();
+			for (int k = 0; k < blobs && r.ok; ++k)
+			{
+				const uint8_t house = r.U8();
+				const uint16_t len = r.U16();
+				const uint8_t* p = r.Bytes(len);
+				if (!r.ok)
+					break;
+				f.Blobs.emplace_back(house, std::vector<uint8_t>(p, p + len));
+				f.Bytes += 3 + len;
+			}
+			frames.push_back(std::move(f));
+		}
+
+		if (!r.ok)
+			return false;
+
+		g_slots = std::move(slots);
+		g_eventFrames = std::move(frames);
+		g_closedThrough = closed;
+		g_baseFrame = base;
+		g_fps = fps;
+		g_nominalFps = nominal;
+		g_currentFps = current > 0 ? current : fps;
+		g_lastComparedFrame = compared;
+		g_state = GameState::Running;
+
+		// The clock goes on from the frame after the last closed one.
+		g_rateBaseFrame = closed + 1;
+		g_rateBaseTime = Clock::now() + Ms(16);
+		return true;
 	}
 
 	// ---------------------------------------------------------------- the clock
@@ -1190,7 +1365,33 @@ namespace
 				for (auto& [peer, data] : inbound)
 					HandleDatagram(peer, data.data(), (int)data.size());
 
-				if (g_state == GameState::Running)
+				if (g_state == GameState::Running && g_frozen)
+				{
+					// Handing over: the successor gets the game until it says it has it, and the
+					// clients keep getting the closed frames (and, once it has, the new host's house).
+					if (!g_handoverAcked && now - g_lastPartsSent >= Ms(100))
+					{
+						g_lastPartsSent = now;
+						for (auto& part : g_handoverParts)
+							Send(g_successorPeer, part.data(), (int)part.size());
+					}
+
+					if (now - g_lastFrozenDown >= Ms(16))
+					{
+						g_lastFrozenDown = now;
+						for (auto& [house, slot] : g_slots)
+						{
+							if (slot.Peer != -2 && slot.Peer != V5Host::LocalPeer && slot.Active())
+								SendDown(slot);
+						}
+						if (g_handoverAcked)
+						{
+							for (auto it = g_ctrls.begin(); it != g_ctrls.end();)
+								it = --it->SendsLeft <= 0 ? g_ctrls.erase(it) : it + 1;
+						}
+					}
+				}
+				else if (g_state == GameState::Running)
 				{
 					// The host's own commands, once they have waited as long as the others'.
 					for (auto it = g_held.begin(); it != g_held.end();)
@@ -1266,6 +1467,153 @@ namespace
 			std::this_thread::sleep_for(Ms(1));
 		}
 	}
+}
+
+namespace
+{
+	void ResetState()
+	{
+		g_state = GameState::Waiting;
+		g_slots.clear();
+		g_eventFrames.clear();
+		g_crcs.clear();
+		g_ctrls.clear();
+		g_delayed.clear();
+		g_held.clear();
+		g_closedThrough = -1;
+		g_lastComparedFrame = -1;
+		g_desyncCount = 0;
+		g_firstDesyncFrame = -1;
+		g_minorityRemoved = false;
+		g_firstHello = {};
+		g_frozen = false;
+		g_successor = -1;
+		g_successorPeer = -2;
+		g_handoverParts.clear();
+		g_handoverAcked = false;
+	}
+}
+
+int V5Host::BeginHandover()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (g_state != GameState::Running || g_frozen)
+		return g_frozen ? g_successor : -1;
+
+	// The host's own player leaves: its EXIT goes in now, so the successor has it.
+	if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer))
+		ExitSlot(*pLocal, "left the game", true);
+
+	// The remaining player this host has the best round trip to.
+	Slot* pNext = nullptr;
+	for (auto& [house, s] : g_slots)
+	{
+		if (s.Peer == V5Host::LocalPeer || s.Peer == -2 || !s.Active() || s.DisconnectNotified)
+			continue;
+		if (!pNext || (s.RttMs >= 0 && (pNext->RttMs < 0 || s.RttMs < pNext->RttMs)))
+			pNext = &s;
+	}
+
+	if (!pNext)
+		return -1;
+
+	g_frozen = true;
+	g_successor = pNext->House;
+	g_successorPeer = pNext->Peer;
+
+	const auto snapshot = BuildSnapshot();
+	const int chunk = g_config.MaxDatagram - 32;
+	const int parts = (int)((snapshot.size() + chunk - 1) / chunk);
+	g_handoverParts.clear();
+	for (int i = 0; i < parts; ++i)
+	{
+		Bytes b;
+		b.U32(Magic);
+		b.U8(MsgHandoverState);
+		b.U32(g_config.GameId);
+		b.U16((uint16_t)i);
+		b.U16((uint16_t)parts);
+		const size_t from = (size_t)i * chunk;
+		b.Raw(snapshot.data() + from, std::min<size_t>(chunk, snapshot.size() - from));
+		g_handoverParts.push_back(std::move(b.v));
+	}
+	g_lastPartsSent = {};
+
+	LogF("HANDOVER to house %d '%s' (peer %d, rtt %d ms) at frame %d: %d bytes in %d parts", g_successor,
+		pNext->Name.c_str(), g_successorPeer, pNext->RttMs, g_closedThrough, (int)snapshot.size(), parts);
+	return g_successor;
+}
+
+bool V5Host::HandoverDone()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	// Once the successor has it, the new host's house goes out with a second of DOWNs.
+	return g_handoverAcked && Clock::now() - g_handoverAckedAt >= std::chrono::seconds(1);
+}
+
+bool V5Host::IsHandoverPart(const uint8_t* data, int len)
+{
+	uint32_t magic;
+	if (len < 13)
+		return false;
+	memcpy(&magic, data, 4);
+	return magic == Magic && data[4] == MsgHandoverState;
+}
+
+bool V5Host::ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int localHouse, const Config& config, SendFn send)
+{
+	if (g_running.load())
+		return true;
+
+	Reader r { data, len };
+	r.U32();
+	r.U8();
+	const uint32_t gameId = r.U32();
+	const int part = r.U16();
+	const int parts = r.U16();
+	if (!r.ok || gameId != config.GameId || parts <= 0 || part >= parts)
+		return false;
+
+	std::vector<uint8_t> snapshot;
+	{
+		std::lock_guard<std::mutex> resume(g_resumeLock);
+		if (g_resumeFrom != fromPeer || g_resumeTotal != parts)
+		{
+			g_resumeParts.clear();
+			g_resumeFrom = fromPeer;
+			g_resumeTotal = parts;
+		}
+		g_resumeParts[part].assign(data + r.pos, data + len);
+		if ((int)g_resumeParts.size() < parts)
+			return false;
+
+		for (auto& [i, bytes] : g_resumeParts)
+			snapshot.insert(snapshot.end(), bytes.begin(), bytes.end());
+		g_resumeParts.clear();
+	}
+
+	std::lock_guard<std::mutex> lock(g_lock);
+	g_config = config;
+	g_send = send;
+	g_epoch = Clock::now();
+	ResetState();
+	if (!LoadSnapshot(snapshot, localHouse))
+	{
+		LogF("HANDOVER: the game from peer %d didn't load", fromPeer);
+		return false;
+	}
+
+	g_running = true;
+	g_thread = std::thread(TickLoop);
+	LogF("HANDOVER: took over from peer %d at frame %d with %d frames to give out, as house %d", fromPeer,
+		g_closedThrough, (int)g_eventFrames.size(), localHouse);
+
+	uint8_t ack[16];
+	Writer w { ack, sizeof(ack) };
+	w.Header(MsgHandoverAck);
+	w.U32(g_config.GameId);
+	Send(fromPeer, ack, w.len);
+	return true;
 }
 
 bool V5Host::Start(const Config& config, SendFn send)

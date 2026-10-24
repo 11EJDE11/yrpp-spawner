@@ -162,6 +162,10 @@ namespace
 	std::mutex g_inLock;
 	std::deque<std::vector<uint8_t>> g_inbound;
 
+	// The sequencer moved and hasn't answered this player's HELLO yet.
+	bool g_rejoining = false;
+	DWORD g_rejoinedFrom = 0;
+
 	bool UsesOwnSocket()
 	{
 		return g_config.Send == nullptr;
@@ -326,6 +330,12 @@ namespace
 		const uint16_t fps = r.U16();
 		if (!r.ok || gameId != g_config.GameId)
 			return;
+
+		if (g_rejoining)
+		{
+			g_rejoining = false;
+			LogF("[V5] the new host answered after %lums", timeGetTime() - g_rejoinedFrom);
+		}
 
 		g_serverFps = fps;
 		if (state == 1)
@@ -569,7 +579,7 @@ namespace
 			if (g_state == V5Net::State::Failed || g_state == V5Net::State::Ended)
 				continue;
 
-			if (g_helloSet && g_state != V5Net::State::Running && now - g_lastHelloAt >= 200)
+			if (g_helloSet && (g_state != V5Net::State::Running || g_rejoining) && now - g_lastHelloAt >= 200)
 				SendHelloLocked();
 
 			if (g_state == V5Net::State::Running && now - g_lastUpAt >= 16)
@@ -709,6 +719,18 @@ void V5Net::SetSlot(uint8_t slot)
 {
 	std::lock_guard<std::mutex> lock(g_lock);
 	g_config.Slot = slot;
+}
+
+void V5Net::Rejoin(SendFn send)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (send)
+		g_config.Send = send;
+	g_rejoining = true;
+	g_rejoinedFrom = timeGetTime();
+	LogF("[V5] the sequencer moved; saying HELLO to the new host");
+	if (g_helloSet)
+		SendHelloLocked();
 }
 
 void V5Net::SetHello(uint8_t house, uint32_t startFrame, uint32_t scenarioCrc, uint32_t contentKey, uint16_t fps,

@@ -25,6 +25,7 @@
 #include <Spawner/Spawner.h>
 #include <Utilities/Debug.h>
 
+#include <HouseClass.h>
 #include <UDPInterfaceClass.h>
 #include <Unsorted.h>
 
@@ -86,6 +87,46 @@ namespace
 		else
 			SendToPeer(peer, data, len);
 	}
+
+	V5Host::Config HostConfig()
+	{
+		V5Host::Config host;
+		host.GameId = GameId;
+		host.ExpectedPlayers = V5HostClocked::Players;
+		host.HostDelayMs = V5HostClocked::HostDelayMs;
+		host.MaxDatagram = MaxDatagram;
+		return host;
+	}
+
+	int MyHouse()
+	{
+		return HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
+	}
+
+	// A house's index in the player addresses (ListAddress), by its player's name, as Configure
+	// found the host; -1 for this player's own house or none.
+	int PeerOfHouse(int house)
+	{
+		if (house < 0 || house >= HouseClass::Array.Count)
+			return -1;
+
+		const auto* pConfig = Spawner::GetConfig();
+		const wchar_t* name = HouseClass::Array[house]->UIName;
+		for (int i = 1; i < (int)std::size(pConfig->Players); ++i)
+		{
+			if (pConfig->Players[i].IsHuman && _wcsicmp(pConfig->Players[i].Name, name) == 0)
+				return i - 1;
+		}
+		return -1;
+	}
+
+	void PumpWhileStopping()
+	{
+		reinterpret_cast<void(__fastcall*)()>(0x5D4D50)(); // Windows_Message_Handler
+		Game::CallBack();
+		V5HostClocked::DrainLog();
+		Sleep(5);
+	}
 }
 
 void V5HostClocked::Configure(const wchar_t* hostName, int hostDelayMs)
@@ -133,16 +174,8 @@ bool V5HostClocked::Start()
 	if (!Enabled)
 		return false;
 
-	if (IsHost)
-	{
-		V5Host::Config host;
-		host.GameId = GameId;
-		host.ExpectedPlayers = Players;
-		host.HostDelayMs = HostDelayMs;
-		host.MaxDatagram = MaxDatagram;
-		if (!V5Host::Start(host, HostSend))
-			return false;
-	}
+	if (IsHost && !V5Host::Start(HostConfig(), HostSend))
+		return false;
 
 	V5Net::Config client;
 	client.GameId = GameId;
@@ -153,21 +186,37 @@ bool V5HostClocked::Start()
 
 void V5HostClocked::Stop()
 {
-	if (IsHost)
+	if (V5Host::IsRunning())
 	{
-		// The host's game can end a few frames before the others' do - a player on a slow link
-		// still needs the frames up to its own exit closed. Keep sequencing until they have left
-		// too, servicing the engine socket their datagrams arrive on.
+		// The host is leaving a game the others are still in - it left, or its own game ended a few
+		// frames before theirs. Hand the sequencer to one of them rather than leave them waiting.
+		// The engine socket the handover goes out on is serviced meanwhile.
 		const DWORD start = GetTickCount();
-		while (V5Host::OthersStillPlaying() && GetTickCount() - start < 15000)
+
+		// Games often end for everyone within a few frames; then there's nothing to hand over.
+		while (V5Host::OthersStillPlaying() && GetTickCount() - start < 1500)
+			PumpWhileStopping();
+
+		if (V5Host::OthersStillPlaying())
 		{
-			reinterpret_cast<void(__fastcall*)()>(0x5D4D50)(); // Windows_Message_Handler
-			Game::CallBack();
-			DrainLog();
-			Sleep(5);
+			const int successor = V5Host::BeginHandover();
+			if (successor >= 0)
+			{
+				while (!V5Host::HandoverDone() && GetTickCount() - start < 10000)
+					PumpWhileStopping();
+
+				Debug::Log("[V5] %s house %d after %lums\n", V5Host::HandoverDone() ? "handed the sequencer to"
+					: "couldn't hand the sequencer to", successor, GetTickCount() - start);
+			}
+			else
+			{
+				// Nobody to hand to: wait for the others' games to end, as long as they're heard.
+				while (V5Host::OthersStillPlaying() && GetTickCount() - start < 15000)
+					PumpWhileStopping();
+			}
 		}
 
-		Debug::Log("[V5] the host's sequencer stops %lums after the host's game ended\n", GetTickCount() - start);
+		Debug::Log("[V5] the sequencer on this machine stops %lums after this player's game ended\n", GetTickCount() - start);
 		V5Host::Stop();
 	}
 	DrainLog();
@@ -184,12 +233,51 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 		return false;
 
 	const auto* data = reinterpret_cast<const uint8_t*>(datagram);
-	if (IsHost)
-		V5Host::Deliver(peer, data, len);
+
+	// The host handing the sequencer to this player.
+	if (V5Host::IsHandoverPart(data, len) && !V5Host::IsRunning())
+	{
+		V5Host::ResumeFromHandover(peer, data, len, MyHouse(), HostConfig(), HostSend);
+		return true;
+	}
+
+	// Clients' messages are for the sequencer, if this machine runs it; the sequencer's (0x80 on)
+	// for this player's client, from whoever is its host now.
+	if (data[4] < 0x80)
+	{
+		if (V5Host::IsRunning())
+			V5Host::Deliver(peer, data, len);
+	}
 	else if (peer == HostPeer)
+	{
 		V5Net::Deliver(data, len);
+	}
 
 	return true;
+}
+
+void V5HostClocked::OnNewHost(int house)
+{
+	if (house == MyHouse())
+	{
+		if (!IsHost)
+		{
+			Debug::Log("[V5] this player is the host now\n");
+			IsHost = true;
+			HostPeer = -1;
+			V5Net::Rejoin(LocalClientSend);
+		}
+		return;
+	}
+
+	const int peer = PeerOfHouse(house);
+	if (peer >= 0 && (IsHost || peer != HostPeer))
+	{
+		Debug::Log("[V5] the host is house %d (peer %d) now\n", house, peer);
+		IsHost = false;
+		HostPeer = peer;
+		V5Net::Rejoin(ClientSend);
+	}
 }
 
 void V5HostClocked::DrainLog()

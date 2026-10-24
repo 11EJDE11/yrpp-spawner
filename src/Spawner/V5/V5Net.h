@@ -111,6 +111,10 @@ namespace V5Net
 	// The slot this player goes by, once known (host-clocked games use the house).
 	void SetSlot(uint8_t slot);
 
+	// Host-clocked games: the sequencer has moved. Datagrams go out through send from now on, and
+	// this player says HELLO to it again until it answers, then carries on where it was.
+	void Rejoin(SendFn send);
+
 	// Identity and readiness, sent in HELLO until the server starts the game.
 	void SetHello(uint8_t house, uint32_t startFrame, uint32_t scenarioCrc, uint32_t contentKey, uint16_t fps,
 		const std::vector<std::pair<uint8_t, uint8_t>>& slotHouses, const std::string& name, bool ready);

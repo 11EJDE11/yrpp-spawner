@@ -50,7 +50,7 @@ namespace V5Host
 	{
 		uint32_t GameId = 0;
 		int ExpectedPlayers = 0;  // the host and every peer
-		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the others' mean RTT
+		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the best other player's RTT
 		int MaxDatagram = 1000;   // what fits in the game's connection (the tunnel) with its header
 	};
 
@@ -63,6 +63,24 @@ namespace V5Host
 	// Whether a player other than the host is still in the game: hasn't left, and was heard from
 	// in the last few seconds. The host's game may end before theirs do.
 	bool OthersStillPlaying();
+
+	// Handing the sequencer over, when the host leaves a game the others go on with.
+	//
+	// The host freezes its clock and sends its successor (the remaining player it has the best
+	// round trip to) the frames someone may not have yet, through the open one, and every player's
+	// command count. Once the successor has started from them, the host tells everyone the new
+	// host's house, and they carry on with it.
+
+	// The host: starts handing over. The successor's house, or -1 if there is nobody to hand to.
+	int BeginHandover();
+	// The host: the successor has taken over and everyone has been told.
+	bool HandoverDone();
+
+	// A datagram that is part of a handover, to a player that isn't the host (yet).
+	bool IsHandoverPart(const uint8_t* data, int len);
+	// The successor: takes a part of the handover; once it has all of them it starts the
+	// sequencer from that state, as house localHouse. True once started.
+	bool ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int localHouse, const Config& config, SendFn send);
 
 	// Messages for the debug log, drained by the game thread.
 	bool PopLogLine(std::string& out);

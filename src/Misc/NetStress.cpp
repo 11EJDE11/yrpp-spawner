@@ -44,6 +44,7 @@
 #include <Unsorted.h>
 
 #include <random>
+#include <string>
 #include <vector>
 
 namespace NetStress
@@ -61,6 +62,8 @@ namespace NetStress
 		bool DesyncRepeat;
 		int SyncDumpFrame;
 		bool SyncDumpRestore;
+		int LeaveFrame;
+		wchar_t LeaveName[32];
 	} Config;
 
 	std::mt19937 Generator;
@@ -80,6 +83,10 @@ namespace NetStress
 		Config.Radius = GetPrivateProfileIntA("NetStress", "Radius", 12, path);
 		Config.Seed = GetPrivateProfileIntA("NetStress", "Seed", 1, path);
 		Config.EndFrame = GetPrivateProfileIntA("NetStress", "EndFrame", 0, path);
+		// LeaveFrame=F, LeaveName=N: player N leaves at frame F; the others go on to EndFrame.
+		Config.LeaveFrame = GetPrivateProfileIntA("NetStress", "LeaveFrame", 0, path);
+		GetPrivateProfileStringW(L"NetStress", L"LeaveName", L"", Config.LeaveName, (DWORD)std::size(Config.LeaveName),
+			std::wstring(path, path + strlen(path)).c_str());
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
 		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
 		// Once by default, as a one-off fault would; every time the frame comes round (after a load) with this.
@@ -206,7 +213,10 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 
 	LastFrame = frame;
 
-	if (Config.EndFrame > 0 && frame >= Config.EndFrame)
+	const bool leaving = Config.LeaveFrame > 0 && frame >= Config.LeaveFrame && Config.LeaveName[0]
+		&& _wcsicmp(pPlayer->UIName, Config.LeaveName) == 0;
+
+	if ((Config.EndFrame > 0 && frame >= Config.EndFrame) || leaving)
 	{
 		if (!ExitSent)
 		{
