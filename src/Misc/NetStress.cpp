@@ -88,7 +88,6 @@ namespace NetStress
 		Config.SyncDumpFrame = GetPrivateProfileIntA("NetStress", "SyncDumpFrame", -1, path);
 		// ...and put the scenario random number generator back afterwards, as the desync handler does.
 		Config.SyncDumpRestore = GetPrivateProfileIntA("NetStress", "SyncDumpRestore", 0, path) != 0;
-
 		// What the game master picks in the desync dialog by itself: load, continue or quit.
 		char choice[16];
 		GetPrivateProfileStringA("NetStress", "DesyncChoice", "", choice, sizeof(choice), path);
