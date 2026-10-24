@@ -25,6 +25,7 @@
 //   Radius=N     cells a move order goes from the unit (default 12)
 //   Seed=N       seed for this player's choices, mixed with its house index
 //   EndFrame=F   send an exit at frame F, so both players stop at the same point
+//   DesyncChoice=load|continue|quit   what the game master picks in the desync dialog by itself
 //   DesyncFrame=F, DesyncHouse=N   house N draws one extra scenario random number at frame F (off unless set), which
 //                the sync CRC hashes: a control that a desync is detected and logged
 
@@ -32,6 +33,8 @@
 #include <Utilities/Debug.h>
 #include <Replay/ReplaySystem.h>
 #include <Spawner/NetDiagnostics.h>
+#include <UI/DesyncDialog.h>
+#include <UI/DesyncDialog.Resource.h>
 #include <EventClass.h>
 #include <FootClass.h>
 #include <HouseClass.h>
@@ -55,10 +58,14 @@ namespace NetStress
 		int EndFrame;
 		int DesyncFrame;
 		int DesyncHouse;
+		bool DesyncRepeat;
+		int SyncDumpFrame;
+		bool SyncDumpRestore;
 	} Config;
 
 	std::mt19937 Generator;
 	int LastFrame = -1;
+	bool DesyncDone = false;
 	int OrdersSent = 0;
 	int BurstsSent = 0;
 	bool ExitSent = false;
@@ -75,6 +82,19 @@ namespace NetStress
 		Config.EndFrame = GetPrivateProfileIntA("NetStress", "EndFrame", 0, path);
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
 		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
+		// Once by default, as a one-off fault would; every time the frame comes round (after a load) with this.
+		Config.DesyncRepeat = GetPrivateProfileIntA("NetStress", "DesyncRepeat", 0, path) != 0;
+		// Playback only: write the sync-debug dump on this frame, as a detected desync does.
+		Config.SyncDumpFrame = GetPrivateProfileIntA("NetStress", "SyncDumpFrame", -1, path);
+		// ...and put the scenario random number generator back afterwards, as the desync handler does.
+		Config.SyncDumpRestore = GetPrivateProfileIntA("NetStress", "SyncDumpRestore", 0, path) != 0;
+
+		// What the game master picks in the desync dialog by itself: load, continue or quit.
+		char choice[16];
+		GetPrivateProfileStringA("NetStress", "DesyncChoice", "", choice, sizeof(choice), path);
+		DesyncDialogClass::TestAutoDecision = !_stricmp(choice, "load") ? IDC_DESYNC_LOAD
+			: !_stricmp(choice, "continue") ? IDC_DESYNC_CONTINUE
+			: !_stricmp(choice, "quit") ? IDC_DESYNC_QUIT : 0;
 	}
 
 	int Roll(int count)
@@ -200,8 +220,9 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		return 0;
 	}
 
-	if (frame == Config.DesyncFrame && pPlayer->ArrayIndex == Config.DesyncHouse)
+	if (frame == Config.DesyncFrame && pPlayer->ArrayIndex == Config.DesyncHouse && (!DesyncDone || Config.DesyncRepeat))
 	{
+		DesyncDone = true;
 		ScenarioClass::Instance->Random.Random();
 		Debug::Log("[NetStress] Drew an extra scenario random number at frame %d, to desync.\n", frame);
 	}
@@ -211,6 +232,39 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 
 	if (frame % 900 == 0)
 		Debug::Log("[NetStress] Frame %d: %d orders in %d bursts.\n", frame, OrdersSent, BurstsSent);
+
+	return 0;
+}
+
+// Execute_DoList entry, in playback: write the sync-debug dump on SyncDumpFrame the way the desync
+// handler does on the frame it detects one, to see whether writing it changes the game.
+DEFINE_HOOK(0x64C380, Execute_DoList_NetStressSyncDump, 0xA)
+{
+	using namespace NetStress;
+
+	if (!Config.Loaded || Config.SyncDumpFrame < 0 || Unsorted::CurrentFrame != Config.SyncDumpFrame
+		|| !ReplaySystem::IsPlaybackActive())
+		return 0;
+
+	Config.SyncDumpFrame = -1;
+	EventClass event(0, EventType::FrameInfo);
+	event.Frame = Unsorted::CurrentFrame;
+	Debug::Log("[NetStress] Writing the sync-debug dump at frame %d (EnableMPSyncDebug=%d, restore=%d).\n",
+		Unsorted::CurrentFrame, Game::EnableMPSyncDebug ? 1 : 0, Config.SyncDumpRestore ? 1 : 0);
+	const Randomizer random = ScenarioClass::Instance->Random;
+
+	if (Game::EnableMPSyncDebug)
+	{
+		for (int slot = 0; slot < 256; slot++)
+			EventClass::Print_CRCs_All_Players(slot, &event);
+	}
+	else
+	{
+		EventClass::Print_CRCs_Current_Player(&event);
+	}
+
+	if (Config.SyncDumpRestore)
+		ScenarioClass::Instance->Random = random;
 
 	return 0;
 }
