@@ -60,6 +60,10 @@ namespace V5Host
 
 	void Deliver(int peer, const uint8_t* data, int len);
 
+	// Whether a player other than the host is still in the game: hasn't left, and was heard from
+	// in the last few seconds. The host's game may end before theirs do.
+	bool OthersStillPlaying();
+
 	// Messages for the debug log, drained by the game thread.
 	bool PopLogLine(std::string& out);
 }

@@ -1329,6 +1329,21 @@ void V5Host::Deliver(int peer, const uint8_t* data, int len)
 		g_inbound.emplace_back(peer, std::vector<uint8_t>(data, data + len));
 }
 
+bool V5Host::OthersStillPlaying()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (g_state != GameState::Running)
+		return false;
+
+	const auto now = Clock::now();
+	for (auto& [house, slot] : g_slots)
+	{
+		if (slot.Peer != V5Host::LocalPeer && slot.Active() && now - slot.LastHeard < std::chrono::seconds(5))
+			return true;
+	}
+	return false;
+}
+
 bool V5Host::PopLogLine(std::string& out)
 {
 	std::lock_guard<std::mutex> lock(g_lock);

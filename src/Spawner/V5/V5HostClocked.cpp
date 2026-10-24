@@ -26,6 +26,7 @@
 #include <Utilities/Debug.h>
 
 #include <UDPInterfaceClass.h>
+#include <Unsorted.h>
 
 #include <atomic>
 #include <cstring>
@@ -153,7 +154,22 @@ bool V5HostClocked::Start()
 void V5HostClocked::Stop()
 {
 	if (IsHost)
+	{
+		// The host's game can end a few frames before the others' do - a player on a slow link
+		// still needs the frames up to its own exit closed. Keep sequencing until they have left
+		// too, servicing the engine socket their datagrams arrive on.
+		const DWORD start = GetTickCount();
+		while (V5Host::OthersStillPlaying() && GetTickCount() - start < 15000)
+		{
+			reinterpret_cast<void(__fastcall*)()>(0x5D4D50)(); // Windows_Message_Handler
+			Game::CallBack();
+			DrainLog();
+			Sleep(5);
+		}
+
+		Debug::Log("[V5] the host's sequencer stops %lums after the host's game ended\n", GetTickCount() - start);
 		V5Host::Stop();
+	}
 	DrainLog();
 }
 
