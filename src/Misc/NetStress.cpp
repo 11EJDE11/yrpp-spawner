@@ -31,6 +31,7 @@
 #include <Utilities/Macro.h>
 #include <Utilities/Debug.h>
 #include <Replay/ReplaySystem.h>
+#include <Spawner/NetDiagnostics.h>
 #include <EventClass.h>
 #include <FootClass.h>
 #include <HouseClass.h>
@@ -192,6 +193,7 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		{
 			ExitSent = true;
 			Debug::Log("[NetStress] %d orders in %d bursts. Exiting at frame %d.\n", OrdersSent, BurstsSent, frame);
+			NetDiagnostics::LogSummary("final");
 			EventClass::OutList.Add(EventClass(pPlayer->ArrayIndex, EventType::Exit));
 		}
 
