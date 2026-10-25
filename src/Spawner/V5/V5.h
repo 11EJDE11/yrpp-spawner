@@ -65,6 +65,9 @@ public:
 	// V5, not the engine's lockstep, is running this frame.
 	static bool Running();
 
+	// V5 ran this game (it has passed its start barrier), even if it has stopped since.
+	static bool HasRun;
+
 	// The engine settings V5 runs with in place of the lockstep's latency machinery: at the start,
 	// or at the switch.
 	static void ApplyEngineSettings();

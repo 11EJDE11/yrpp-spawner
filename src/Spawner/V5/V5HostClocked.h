@@ -51,7 +51,7 @@ namespace V5HostClocked
 	bool Divert(int peer, const char* datagram, int len);
 
 	// The sequencer announced that house is the host now (it handed over).
-	void OnNewHost(int house);
+	void OnNewHost(int house, uint32_t term);
 
 	// Automatic: the game starts in the engine's lockstep. The players report their round trips to
 	// each other, and the game master switches the game to host-clocked - with the player who
@@ -65,6 +65,10 @@ namespace V5HostClocked
 
 	// The decision, executed on every machine on the same frame (EventTypeExt::HostClockedSwitch).
 	void OnSwitchEvent(int startFrame, int hostHouse);
+
+	// At the start barrier, once the houses exist: tells the sequencer (if this machine runs one) which
+	// house plays on each connection.
+	void NoteHouses();
 
 	void DrainLog();
 }

@@ -58,6 +58,14 @@ namespace
 	// The tunnel's buffer is 1024 bytes and the hardened build's header takes 8 of them.
 	constexpr int MaxDatagram = 1000;
 
+	// What the sequencer sends its clients ends with its term (V5Host::Term) and this tag, which
+	// the client takes off before V5Net sees the datagram.
+	constexpr uint16_t TermTag = 0x5435; // "5T"
+	constexpr int TermTrailer = 6;
+
+	// The highest term this player's client has followed.
+	uint32_t g_hostTerm = 1;
+
 	// A V5 datagram to a peer, through the game's connection to it, as NetHack::SendTo sends the
 	// engine's - but on its own, with no bundling. Tunnel::SendTo builds everything on the stack,
 	// so this is safe from the V5 threads.
@@ -92,9 +100,23 @@ namespace
 	void HostSend(int peer, const uint8_t* data, int len)
 	{
 		if (peer == V5Host::LocalPeer)
+		{
 			V5Net::Deliver(data, len);
-		else
+			return;
+		}
+
+		if (len < 5 || data[4] < 0x80 || len + TermTrailer > 1100)
+		{
 			SendToPeer(peer, data, len);
+			return;
+		}
+
+		uint8_t buf[1100];
+		std::memcpy(buf, data, len);
+		const uint32_t term = V5Host::Term();
+		std::memcpy(buf + len, &term, 4);
+		std::memcpy(buf + len + 4, &TermTag, 2);
+		SendToPeer(peer, buf, len + TermTrailer);
 	}
 
 	V5Host::Config HostConfig()
@@ -103,7 +125,9 @@ namespace
 		host.GameId = GameId;
 		host.ExpectedPlayers = V5HostClocked::Players;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
-		host.MaxDatagram = MaxDatagram;
+		host.MaxDatagram = MaxDatagram - TermTrailer;
+		// A game switching mid-way has everyone in it already: those who don't answer soon are gone.
+		host.StartBarrierSeconds = V5HostClocked::Auto ? 20 : 120;
 		return host;
 	}
 
@@ -129,6 +153,17 @@ namespace
 		return -1;
 	}
 
+	// The house played on a player address (ListAddress index); -1 for none.
+	int HouseOfPeer(int peer)
+	{
+		for (int house = 0; house < HouseClass::Array.Count; ++house)
+		{
+			if (PeerOfHouse(house) == peer)
+				return house;
+		}
+		return -1;
+	}
+
 	void PumpWhileStopping()
 	{
 		reinterpret_cast<void(__fastcall*)()>(0x5D4D50)(); // Windows_Message_Handler
@@ -144,6 +179,7 @@ void V5HostClocked::Configure(const wchar_t* hostName, int hostDelayMs)
 	Enabled = false;
 	IsHost = false;
 	HostPeer = -1;
+	g_hostTerm = 1;
 	Players = 0;
 	HostDelayMs = hostDelayMs;
 
@@ -214,8 +250,9 @@ void V5HostClocked::Stop()
 				while (!V5Host::HandoverDone() && GetTickCount() - start < 10000)
 					PumpWhileStopping();
 
-				Debug::Log("[V5] %s house %d after %lums\n", V5Host::HandoverDone() ? "handed the sequencer to"
-					: "couldn't hand the sequencer to", successor, GetTickCount() - start);
+				// The sequencer's own log says which house took it: the first choice may have been passed over.
+				Debug::Log("[V5] %s (first offered to house %d) after %lums\n", V5Host::HandoverDone() ? "handed the sequencer over"
+					: "couldn't hand the sequencer over", successor, GetTickCount() - start);
 			}
 			else
 			{
@@ -244,29 +281,85 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 	const auto* data = reinterpret_cast<const uint8_t*>(datagram);
 
 	// The host handing the sequencer to this player.
-	if (V5Host::IsHandoverPart(data, len) && !V5Host::IsRunning())
+	// Only while this player's own game runs: a machine whose game has ended can't sequence.
+	if (V5Host::IsHandoverPart(data, len))
 	{
-		V5Host::ResumeFromHandover(peer, data, len, MyHouse(), HostConfig(), HostSend);
-		return true;
+		const uint32_t term = V5Host::HandoverPartTerm(data, len);
+
+		// A sequencer here that a later handover replaces: it was given up on, but started anyway.
+		if (V5Host::IsRunning() && !V5Host::IsHandingOver() && term > V5Host::Term())
+			V5Host::Abandon();
+
+		if (!V5Host::IsRunning())
+		{
+			// Only while this player's own game runs: a machine whose game has ended can't sequence.
+			if (V5::Active && V5Host::ResumeFromHandover(peer, data, len, MyHouse(), HostConfig(), HostSend))
+				OnNewHost(MyHouse(), V5Host::Term());
+			return true;
+		}
+		// Otherwise a part sent again after this sequencer started from it: the sequencer acks it again.
 	}
 
-	// Clients' messages are for the sequencer, if this machine runs it; the sequencer's (0x80 on)
-	// for this player's client, from whoever is its host now.
+	// Clients' messages are for the sequencer, if this machine runs it.
 	if (data[4] < 0x80)
 	{
 		if (V5Host::IsRunning())
 			V5Host::Deliver(peer, data, len);
+		return true;
+	}
+
+	// The sequencer's (0x80 on), for this player's client, from the sequencer with the highest term.
+	uint16_t tag = 0;
+	uint32_t term = 0;
+	if (len >= 5 + TermTrailer)
+	{
+		std::memcpy(&tag, data + len - 2, 2);
+		std::memcpy(&term, data + len - TermTrailer, 4);
+	}
+	if (tag != TermTag)
+		return true;
+	len -= TermTrailer;
+
+	const int house = HouseOfPeer(peer);
+	if (V5Host::IsRunning())
+	{
+		// This machine sequences; another that has taken over from it means it was given up on.
+		if (V5Host::IsHandingOver() || term <= V5Host::Term() || house < 0)
+			return true;
+
+		Debug::Log("[V5] house %d sequences with a later term (%u, ours %u); this machine stops\n",
+			house, term, V5Host::Term());
+		V5Host::Abandon();
+		OnNewHost(house, term);
+		V5Net::Deliver(data, len);
 	}
 	else if (peer == HostPeer)
 	{
+		if (term >= g_hostTerm)
+		{
+			g_hostTerm = term;
+			V5Net::Deliver(data, len);
+		}
+	}
+	else if (term > g_hostTerm && house >= 0 && V5::Active)
+	{
+		// The host has handed over, and this is the new one: its frames arrived before (or instead of)
+		// the old host's word.
+		Debug::Log("[V5] house %d (peer %d) sequences with term %u, after %u\n", house, peer, term, g_hostTerm);
+		OnNewHost(house, term);
 		V5Net::Deliver(data, len);
 	}
 
 	return true;
 }
 
-void V5HostClocked::OnNewHost(int house)
+void V5HostClocked::OnNewHost(int house, uint32_t term)
 {
+	// Word of a handover that a later one has overtaken.
+	if (term < g_hostTerm)
+		return;
+	g_hostTerm = term;
+
 	if (house == MyHouse())
 	{
 		if (!IsHost)
@@ -287,6 +380,18 @@ void V5HostClocked::OnNewHost(int house)
 		HostPeer = peer;
 		V5Net::Rejoin(ClientSend);
 	}
+}
+
+void V5HostClocked::NoteHouses()
+{
+	int houses[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+	for (const auto pHouse : HouseClass::Array)
+	{
+		const int peer = PeerOfHouse(pHouse->ArrayIndex);
+		if (peer >= 0 && peer < 8)
+			houses[peer] = pHouse->ArrayIndex;
+	}
+	V5Host::SetPeerHouses(houses);
 }
 
 void V5HostClocked::DrainLog()
@@ -384,13 +489,26 @@ namespace
 		g_lastDecideMs = now;
 		g_slowWindows = slow > 0.10 ? g_slowWindows + 1 : 0;
 
+		// The players still in the game: this one, and those it has a connection to.
+		auto& ipx = IPXManagerClass::Instance;
+		bool connected[MaxHouses] = {};
+		for (int i = 0; i < (int)ipx.NumConnections; ++i)
+		{
+			if (ipx.Connection[i] && ipx.Connection[i]->ID >= 0 && ipx.Connection[i]->ID < MaxHouses)
+				connected[ipx.Connection[i]->ID] = true;
+		}
+		if (MyHouse() >= 0 && MyHouse() < MaxHouses)
+			connected[MyHouse()] = true;
+
 		std::vector<int> houses;
+		int present = 0;
 		for (int h = 0; h < MaxHouses; ++h)
 		{
-			if (g_reported[h])
+			present += connected[h] ? 1 : 0;
+			if (g_reported[h] && connected[h])
 				houses.push_back(h);
 		}
-		if ((int)houses.size() < V5HostClocked::Players || houses.size() < 2)
+		if ((int)houses.size() < present || houses.size() < 2)
 			return;
 
 		// Everyone's input delay in the lockstep is MaxAhead frames.
@@ -436,6 +554,9 @@ namespace
 		if (best < 0)
 			return;
 
+		// TODO: first guesses, tested only with one far player (150 ms). Tune with more link mixes:
+		// the 50 ms / 25% gain, the 20 and 50 ms allowed for the worst player, and the 10% slow
+		// over two windows.
 		const bool lessDelay = lockMs - bestMean >= std::max(50.0, 0.25 * lockMs) && bestMax <= lockMs + 20;
 		const bool lessWaiting = g_slowWindows >= 2 && bestMax <= lockMs + 50;
 
@@ -471,6 +592,7 @@ void V5HostClocked::ConfigureAuto()
 	Auto = true;
 	IsHost = false;
 	HostPeer = -1;
+	g_hostTerm = 1;
 	Players = 0;
 	for (const auto& player : pConfig->Players)
 		Players += player.IsHuman ? 1 : 0;
@@ -535,6 +657,8 @@ void V5HostClocked::OnSwitchEvent(int startFrame, int hostHouse)
 
 	const std::string who = IsHost ? "this player" : "peer " + std::to_string(HostPeer);
 	Debug::Log("[V5] the game goes host-clocked at frame %d, house %d sequencing (%s)\n", startFrame, hostHouse, who.c_str());
+	// The sequencer waits for the players still connected now, not all who started.
+	Players = (int)IPXManagerClass::Instance.NumConnections + 1;
 	V5::StartFrame = startFrame;
 	V5::Init();
 }

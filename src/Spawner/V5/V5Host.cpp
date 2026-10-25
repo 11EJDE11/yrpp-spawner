@@ -59,6 +59,7 @@ namespace
 	constexpr uint8_t CtrlRemoved = 5;
 	constexpr uint8_t CtrlRate = 6;
 	constexpr uint8_t CtrlNewHost = 7; // payload: the new host's house
+	constexpr uint8_t CtrlDesyncEnd = 8; // out of sync with no majority: the game ends
 
 	constexpr uint8_t HelloFlagReady = 0x01;
 	constexpr uint8_t UpFlagCatchingUp = 0x01;
@@ -77,7 +78,6 @@ namespace
 	constexpr int MaxCopies = 3;
 	constexpr int CopySpacingMs = 6;
 	constexpr int DisconnectSeconds = 30;
-	constexpr int StartBarrierSeconds = 120;
 	constexpr int MinFps = 30;
 
 	struct Writer
@@ -162,6 +162,7 @@ namespace
 		bool Exited = false;
 		std::string ExitReason;
 		Clock::time_point FarewellUntil {};
+		Clock::time_point RemovedToldAt {};
 		bool UnstableNotified = false;
 		bool DisconnectNotified = false;
 
@@ -224,7 +225,7 @@ namespace
 	Clock::time_point g_rateBaseTime {};
 	Clock::time_point g_lastRateChange {};
 	Clock::time_point g_allCaughtUpSince {};
-	bool g_minorityRemoved = false;
+	bool g_desyncEnded = false; // the game has been ended for a desync with no majority
 	int g_closedThrough = -1;
 
 	std::vector<EventFrame> g_eventFrames;
@@ -243,12 +244,26 @@ namespace
 	std::vector<Delayed> g_delayed;
 	std::vector<HeldCommand> g_held;
 
+	// The house on each connection, once the game thread has told; until then HELLOs wait.
+	bool g_peerHousesKnown = false;
+	int g_peerHouses[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+
+	// Which sequencer this is: 1 for the first host, and one more for each successor offered the game.
+	// Everything a sequencer sends its clients carries it, and they follow the highest, so a successor
+	// the host gave up on but that started anyway can't share the clients with the one that took over.
+	std::atomic<uint32_t> g_term { 1 };
+
 	// Handing over, on the host: the clock is stopped and nothing more is assigned.
 	bool g_frozen = false;
 	int g_successor = -1;            // house
 	int g_successorPeer = -2;
 	std::vector<std::vector<uint8_t>> g_handoverParts;
-	Clock::time_point g_lastPartsSent {};
+	std::vector<uint8_t> g_handoverSnapshot;
+	uint32_t g_handoverTerm = 0;             // the term the current successor is offered
+	Clock::time_point g_lastPartsSent {};    // the start of the current round of parts
+	size_t g_partCursor = 0;                 // the next part of the round to send
+	Clock::time_point g_successorSince {};
+	std::vector<int> g_triedSuccessors;      // houses that didn't take over in time
 	Clock::time_point g_lastFrozenDown {};
 	bool g_handoverAcked = false;
 	Clock::time_point g_handoverAckedAt {};
@@ -258,6 +273,7 @@ namespace
 	std::map<int, std::vector<uint8_t>> g_resumeParts;
 	int g_resumeTotal = -1;
 	int g_resumeFrom = -2;
+	uint32_t g_resumeTerm = 0;
 
 	// ---------------------------------------------------------------- helpers
 
@@ -310,6 +326,11 @@ namespace
 
 	void AddCtrl(uint8_t type, std::vector<uint8_t> payload, int sends = 40)
 	{
+		// Handing over: the successor numbers its entries from the one after the new host's, which the
+		// snapshot kept for it; any other entry now would take that number.
+		if (g_frozen && type != CtrlNewHost)
+			return;
+
 		g_ctrls.push_back({ g_nextCtrlId++, type, std::move(payload), sends });
 		if (g_nextCtrlId == 0)
 			g_nextCtrlId = 1;
@@ -632,6 +653,25 @@ namespace
 				ExitSlot(slot, "did not load in time", true);
 		}
 
+		// Switching mid-game, a player that never said HELLO is still in the lockstep, stuck: its house
+		// leaves everyone's game as it would had it said HELLO and left, rather than stay in it idle.
+		if (g_baseFrame > 0 && g_peerHousesKnown)
+		{
+			for (int peer = 0; peer < 8; ++peer)
+			{
+				const int house = g_peerHouses[peer];
+				if (house < 0 || g_slots.count(house))
+					continue;
+
+				Slot& slot = g_slots[house];
+				slot.House = house;
+				slot.Peer = peer;
+				slot.Name = "house " + std::to_string(house);
+				LogF("House %d (peer %d) never joined the switch", house, peer);
+				ExitSlot(slot, "did not join in time", true);
+			}
+		}
+
 		for (auto* s : joined)
 			SendWelcome(*s);
 	}
@@ -671,6 +711,21 @@ namespace
 		{
 			SendError(peer, 6, "Game has ended");
 			return;
+		}
+
+		// A peer speaks only for the house on its own connection. Until the game thread has said which
+		// that is, no answer: the client says HELLO again.
+		if (peer != V5Host::LocalPeer)
+		{
+			if (!g_peerHousesKnown)
+				return;
+			if (peer < 0 || peer >= 8 || g_peerHouses[peer] != house)
+			{
+				LogF("Refused a HELLO for house %d from peer %d, whose house is %d", house, peer,
+					peer >= 0 && peer < 8 ? g_peerHouses[peer] : -1);
+				SendError(peer, 8, "Wrong house for this connection");
+				return;
+			}
 		}
 
 		const auto now = Clock::now();
@@ -736,11 +791,23 @@ namespace
 			return;
 
 		Slot* pSlot = SlotOfPeer(peer);
-		if (!pSlot || !pSlot->Joined || pSlot->Exited)
+		if (!pSlot || !pSlot->Joined)
 			return;
 
-		Slot& slot = *pSlot;
 		const auto now = Clock::now();
+		if (pSlot->Exited)
+		{
+			// A player removed while it couldn't be heard is heard again: it is told, so that it
+			// leaves instead of waiting for frames that won't come.
+			if (peer != V5Host::LocalPeer && now - pSlot->RemovedToldAt >= std::chrono::seconds(1))
+			{
+				pSlot->RemovedToldAt = now;
+				SendError(peer, 9, ("Removed from the game: " + pSlot->ExitReason).c_str());
+			}
+			return;
+		}
+
+		Slot& slot = *pSlot;
 		slot.LastHeard = now;
 		if (slot.DisconnectNotified || slot.UnstableNotified)
 		{
@@ -798,6 +865,13 @@ namespace
 				continue;
 
 			++slot.NextCmdSeq;
+
+			// More than a frame can hold would hold up every frame after it; clients send at most 500.
+			if (len > FrameByteLimit())
+			{
+				LogF("Dropped a %u-byte command blob from house %d: too big for a frame", len, slot.House);
+				continue;
+			}
 			std::vector<uint8_t> blob(bytes, bytes + len);
 			slot.CommandBytes += len;
 
@@ -807,7 +881,12 @@ namespace
 			}
 			else if (slot.Peer == V5Host::LocalPeer && HostDelayMs() > 0)
 			{
-				g_held.push_back({ now + Ms(HostDelayMs()), std::move(blob) });
+				// The delay follows the others' round trips; an order is still never let go before
+				// the one given ahead of it.
+				auto due = now + Ms(HostDelayMs());
+				if (!g_held.empty() && due < g_held.back().Due)
+					due = g_held.back().Due;
+				g_held.push_back({ due, std::move(blob) });
 			}
 			else
 			{
@@ -865,22 +944,35 @@ namespace
 		case MsgBye: HandleBye(peer, r); break;
 
 		case MsgHandoverAck:
-			if (g_frozen && peer == g_successorPeer && !g_handoverAcked)
+		{
+			r.U32();
+			const uint32_t term = r.U32();
+			// Only the successor offered the game now; a late ack from one given up on doesn't count.
+			if (r.ok && g_frozen && peer == g_successorPeer && term == g_handoverTerm && !g_handoverAcked)
 			{
 				g_handoverAcked = true;
 				g_handoverAckedAt = Clock::now();
-				LogF("HANDOVER: house %d has taken over; telling everyone", g_successor);
-				AddCtrl(CtrlNewHost, { (uint8_t)g_successor }, 300);
+				LogF("HANDOVER: house %d has taken over (term %u); telling everyone", g_successor, term);
+				AddCtrl(CtrlNewHost, { (uint8_t)g_successor, (uint8_t)term, (uint8_t)(term >> 8),
+					(uint8_t)(term >> 16), (uint8_t)(term >> 24) }, 300);
 			}
 			break;
+		}
 
 		case MsgHandoverState:
 		{
-			// A part sent again after this sequencer started from them: the ack was lost.
+			// A part sent again after this sequencer started from them: the ack was lost. Only for the
+			// handover it started from.
+			r.U32();
+			const uint32_t term = r.U32();
+			if (!r.ok || term != g_term.load())
+				break;
+
 			uint8_t ack[16];
 			Writer w { ack, sizeof(ack) };
 			w.Header(MsgHandoverAck);
 			w.U32(g_config.GameId);
+			w.U32(term);
 			Send(peer, ack, w.len);
 			break;
 		}
@@ -970,13 +1062,34 @@ namespace
 				AddCtrl(CtrlDesync, std::move(payload));
 			}
 
+			// Who is in the minority is decided on a frame everyone reported: with one CRC lost a
+			// 3-player desync would look like one with no majority. A game out of sync stays out of
+			// sync, so the next whole frame decides.
+			if (reported.size() < active.size())
+				continue;
+
 			// With three or more players and a clear majority, the majority's game is the real
-			// one: remove the players who left it, so everyone else can keep playing.
+			// one: remove the players who left it, so everyone else can keep playing. They no longer
+			// count, so a later desync among the rest is decided the same way.
 			const auto largest = std::max_element(groups.begin(), groups.end(),
 				[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
-			if (!g_minorityRemoved && reported.size() >= 3 && largest->second.size() * 2 > reported.size())
+			if (reported.size() < 3 || largest->second.size() * 2 <= reported.size())
 			{
-				g_minorityRemoved = true;
+				// No game is the real one, and the players' orders would go on into games that differ:
+				// it ends for everyone, as the lockstep's out-of-sync message ends it.
+				// TODO: rather than ending it, either have everyone load the last save all reported,
+				// as the desync dialog does in the lockstep (needs MP saves and a reload that work in
+				// V5), or switch the game back to the lockstep and let the desync dialog handle it
+				// (needs a V5 -> lockstep switch).
+				if (!g_desyncEnded)
+				{
+					g_desyncEnded = true;
+					LogF("Ending the game: out of sync at frame %d with no majority", f);
+					AddCtrl(CtrlDesyncEnd, { }, 240);
+				}
+			}
+			else
+			{
 				for (auto& [crc, houses] : groups)
 				{
 					if (crc == largest->first)
@@ -1133,10 +1246,27 @@ namespace
 
 	void RunningHousekeeping(Clock::time_point now)
 	{
+		// The others' datagrams reach this sequencer only when the host's game reads its socket. With
+		// the host's own client silent too, its game is stuck (a hang, a window that doesn't pump):
+		// the others' silence says nothing about them, until a few seconds after it runs again.
+		static Clock::time_point deafUntil {};
+		if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer); pLocal && pLocal->Active()
+			&& Seconds(now - pLocal->LastHeard) > 3)
+		{
+			deafUntil = now + std::chrono::seconds(5);
+		}
+		const bool deaf = now < deafUntil;
+
 		for (auto& [house, s] : g_slots)
 		{
 			if (!s.Active())
 				continue;
+
+			if (deaf && s.Peer != V5Host::LocalPeer)
+			{
+				s.LastHeard = std::max(s.LastHeard, now - std::chrono::seconds(1));
+				continue;
+			}
 
 			const double silent = Seconds(now - s.LastHeard);
 			if (silent > DisconnectSeconds)
@@ -1200,7 +1330,7 @@ namespace
 					SendWelcome(s);
 			}
 
-			if (g_firstHello != Clock::time_point {} && now - g_firstHello > std::chrono::seconds(StartBarrierSeconds))
+			if (g_firstHello != Clock::time_point {} && now - g_firstHello > std::chrono::seconds(g_config.StartBarrierSeconds))
 			{
 				LogF("Start barrier timed out");
 				TryStart(true);
@@ -1241,6 +1371,11 @@ namespace
 		b.U16((uint16_t)g_nominalFps);
 		b.U16((uint16_t)std::lround(g_currentFps));
 		b.U32((uint32_t)g_lastComparedFrame);
+		// The clients drop control entries whose ids they have seen, and count DOWNs by sequence: the
+		// successor goes on numbering both where this host left off - past the one id this host still
+		// uses after the snapshot, for the NEWHOST entry.
+		const uint16_t nextCtrl = (uint16_t)(g_nextCtrlId + 1);
+		b.U16(nextCtrl ? nextCtrl : 1);
 
 		b.U8((uint8_t)g_slots.size());
 		for (auto& [house, s] : g_slots)
@@ -1249,6 +1384,7 @@ namespace
 			b.U8((uint8_t)((s.Joined ? 1 : 0) | (s.Ready ? 2 : 0) | (s.Exited ? 4 : 0)));
 			b.U32(s.NextCmdSeq);
 			b.U32((uint32_t)s.RecvWatermark);
+			b.U32(s.DownSeq);
 			b.U16((uint16_t)std::clamp(s.RttMs, 0, 65535));
 			const uint8_t n = (uint8_t)std::min<size_t>(s.Name.size(), 60);
 			b.U8(n);
@@ -1281,6 +1417,7 @@ namespace
 		const int nominal = r.U16();
 		const int current = r.U16();
 		const int compared = (int)r.U32();
+		const uint16_t nextCtrlId = r.U16();
 
 		std::map<int, Slot> slots;
 		const uint8_t slotCount = r.U8();
@@ -1294,14 +1431,22 @@ namespace
 			s.Exited = (flags & 4) != 0;
 			s.NextCmdSeq = r.U32();
 			s.RecvWatermark = (int)r.U32();
+			s.DownSeq = r.U32();
 			s.RttMs = r.U16();
 			const uint8_t n = r.U8();
 			const uint8_t* name = r.Bytes(n);
 			if (!r.ok)
 				break;
 			s.Name.assign((const char*)name, n);
-			// Who the others are on this machine's connections is learnt from their HELLOs.
+			// Who the others are on this machine's connections: from the houses the game thread gave,
+			// so that the frames go to everyone at once, even those who missed the new host's house;
+			// otherwise from their HELLOs.
 			s.Peer = s.House == localHouse ? V5Host::LocalPeer : -2;
+			for (int peer = 0; peer < 8 && s.Peer == -2 && g_peerHousesKnown; ++peer)
+			{
+				if (g_peerHouses[peer] == s.House)
+					s.Peer = peer;
+			}
 			s.LastHeard = Clock::now();
 			slots[s.House] = std::move(s);
 		}
@@ -1336,12 +1481,50 @@ namespace
 		g_nominalFps = nominal;
 		g_currentFps = current > 0 ? current : fps;
 		g_lastComparedFrame = compared;
+		g_nextCtrlId = nextCtrlId ? nextCtrlId : 1;
 		g_state = GameState::Running;
 
 		// The clock goes on from the frame after the last closed one.
 		g_rateBaseFrame = closed + 1;
 		g_rateBaseTime = Clock::now() + Ms(16);
 		return true;
+	}
+
+	// The remaining player this host has the best round trip to, of those not tried yet.
+	Slot* PickSuccessor()
+	{
+		Slot* pNext = nullptr;
+		for (auto& [house, s] : g_slots)
+		{
+			if (s.Peer == V5Host::LocalPeer || s.Peer == -2 || !s.Active() || s.DisconnectNotified
+				|| std::find(g_triedSuccessors.begin(), g_triedSuccessors.end(), house) != g_triedSuccessors.end())
+				continue;
+			if (!pNext || (s.RttMs >= 0 && (pNext->RttMs < 0 || s.RttMs < pNext->RttMs)))
+				pNext = &s;
+		}
+		return pNext;
+	}
+
+	// The snapshot in parts that fit a datagram, for the successor offered the game now.
+	void BuildParts()
+	{
+		const auto& snapshot = g_handoverSnapshot;
+		const int chunk = g_config.MaxDatagram - 32;
+		const int parts = (int)((snapshot.size() + chunk - 1) / chunk);
+		g_handoverParts.clear();
+		for (int i = 0; i < parts; ++i)
+		{
+			Bytes b;
+			b.U32(Magic);
+			b.U8(MsgHandoverState);
+			b.U32(g_config.GameId);
+			b.U32(g_handoverTerm);
+			b.U16((uint16_t)i);
+			b.U16((uint16_t)parts);
+			const size_t from = (size_t)i * chunk;
+			b.Raw(snapshot.data() + from, std::min<size_t>(chunk, snapshot.size() - from));
+			g_handoverParts.push_back(std::move(b.v));
+		}
 	}
 
 	// ---------------------------------------------------------------- the clock
@@ -1369,11 +1552,36 @@ namespace
 				{
 					// Handing over: the successor gets the game until it says it has it, and the
 					// clients keep getting the closed frames (and, once it has, the new host's house).
-					if (!g_handoverAcked && now - g_lastPartsSent >= Ms(100))
+					if (!g_handoverAcked)
 					{
-						g_lastPartsSent = now;
-						for (auto& part : g_handoverParts)
+						// A successor that doesn't take over in time: the next best one.
+						if (now - g_successorSince > std::chrono::seconds(4))
+						{
+							g_triedSuccessors.push_back(g_successor);
+							if (Slot* pNext = PickSuccessor())
+							{
+								LogF("HANDOVER: house %d didn't take over; trying house %d", g_successor, pNext->House);
+								g_successor = pNext->House;
+								g_successorPeer = pNext->Peer;
+								++g_handoverTerm;
+								BuildParts();
+							}
+							g_successorSince = now;
+							g_partCursor = 0;
+							g_lastPartsSent = {};
+						}
+
+						// The parts go out a few at a time, so a big one doesn't overrun the successor's
+						// socket, and again every 100 ms until it says it has them.
+						if (g_partCursor >= g_handoverParts.size() && now - g_lastPartsSent >= Ms(100))
+							g_partCursor = 0;
+						if (g_partCursor == 0)
+							g_lastPartsSent = now;
+						for (int sent = 0; sent < 4 && g_partCursor < g_handoverParts.size(); ++sent, ++g_partCursor)
+						{
+							auto& part = g_handoverParts[g_partCursor];
 							Send(g_successorPeer, part.data(), (int)part.size());
+						}
 					}
 
 					if (now - g_lastFrozenDown >= Ms(16))
@@ -1484,13 +1692,17 @@ namespace
 		g_lastComparedFrame = -1;
 		g_desyncCount = 0;
 		g_firstDesyncFrame = -1;
-		g_minorityRemoved = false;
+		g_desyncEnded = false;
 		g_firstHello = {};
 		g_frozen = false;
 		g_successor = -1;
 		g_successorPeer = -2;
 		g_handoverParts.clear();
+		g_handoverSnapshot.clear();
+		g_handoverTerm = 0;
 		g_handoverAcked = false;
+		g_partCursor = 0;
+		g_triedSuccessors.clear();
 	}
 }
 
@@ -1504,43 +1716,25 @@ int V5Host::BeginHandover()
 	if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer))
 		ExitSlot(*pLocal, "left the game", true);
 
-	// The remaining player this host has the best round trip to.
-	Slot* pNext = nullptr;
-	for (auto& [house, s] : g_slots)
-	{
-		if (s.Peer == V5Host::LocalPeer || s.Peer == -2 || !s.Active() || s.DisconnectNotified)
-			continue;
-		if (!pNext || (s.RttMs >= 0 && (pNext->RttMs < 0 || s.RttMs < pNext->RttMs)))
-			pNext = &s;
-	}
-
+	g_triedSuccessors.clear();
+	Slot* pNext = PickSuccessor();
 	if (!pNext)
 		return -1;
 
 	g_frozen = true;
 	g_successor = pNext->House;
 	g_successorPeer = pNext->Peer;
+	g_successorSince = Clock::now();
+	g_partCursor = 0;
 
-	const auto snapshot = BuildSnapshot();
-	const int chunk = g_config.MaxDatagram - 32;
-	const int parts = (int)((snapshot.size() + chunk - 1) / chunk);
-	g_handoverParts.clear();
-	for (int i = 0; i < parts; ++i)
-	{
-		Bytes b;
-		b.U32(Magic);
-		b.U8(MsgHandoverState);
-		b.U32(g_config.GameId);
-		b.U16((uint16_t)i);
-		b.U16((uint16_t)parts);
-		const size_t from = (size_t)i * chunk;
-		b.Raw(snapshot.data() + from, std::min<size_t>(chunk, snapshot.size() - from));
-		g_handoverParts.push_back(std::move(b.v));
-	}
+	g_handoverSnapshot = BuildSnapshot();
+	g_handoverTerm = g_term.load() + 1;
+	BuildParts();
 	g_lastPartsSent = {};
 
-	LogF("HANDOVER to house %d '%s' (peer %d, rtt %d ms) at frame %d: %d bytes in %d parts", g_successor,
-		pNext->Name.c_str(), g_successorPeer, pNext->RttMs, g_closedThrough, (int)snapshot.size(), parts);
+	LogF("HANDOVER to house %d '%s' (peer %d, rtt %d ms, term %u) at frame %d: %d bytes in %d parts", g_successor,
+		pNext->Name.c_str(), g_successorPeer, pNext->RttMs, g_handoverTerm, g_closedThrough,
+		(int)g_handoverSnapshot.size(), (int)g_handoverParts.size());
 	return g_successor;
 }
 
@@ -1554,10 +1748,19 @@ bool V5Host::HandoverDone()
 bool V5Host::IsHandoverPart(const uint8_t* data, int len)
 {
 	uint32_t magic;
-	if (len < 13)
+	if (len < 17)
 		return false;
 	memcpy(&magic, data, 4);
 	return magic == Magic && data[4] == MsgHandoverState;
+}
+
+uint32_t V5Host::HandoverPartTerm(const uint8_t* data, int len)
+{
+	if (!IsHandoverPart(data, len))
+		return 0;
+	uint32_t term;
+	memcpy(&term, data + 9, 4);
+	return term;
 }
 
 bool V5Host::ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int localHouse, const Config& config, SendFn send)
@@ -1569,19 +1772,21 @@ bool V5Host::ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int 
 	r.U32();
 	r.U8();
 	const uint32_t gameId = r.U32();
+	const uint32_t term = r.U32();
 	const int part = r.U16();
 	const int parts = r.U16();
-	if (!r.ok || gameId != config.GameId || parts <= 0 || part >= parts)
+	if (!r.ok || gameId != config.GameId || parts <= 0 || parts > 256 || part >= parts)
 		return false;
 
 	std::vector<uint8_t> snapshot;
 	{
 		std::lock_guard<std::mutex> resume(g_resumeLock);
-		if (g_resumeFrom != fromPeer || g_resumeTotal != parts)
+		if (g_resumeFrom != fromPeer || g_resumeTotal != parts || g_resumeTerm != term)
 		{
 			g_resumeParts.clear();
 			g_resumeFrom = fromPeer;
 			g_resumeTotal = parts;
+			g_resumeTerm = term;
 		}
 		g_resumeParts[part].assign(data + r.pos, data + len);
 		if ((int)g_resumeParts.size() < parts)
@@ -1603,15 +1808,17 @@ bool V5Host::ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int 
 		return false;
 	}
 
+	g_term = term;
 	g_running = true;
 	g_thread = std::thread(TickLoop);
-	LogF("HANDOVER: took over from peer %d at frame %d with %d frames to give out, as house %d", fromPeer,
-		g_closedThrough, (int)g_eventFrames.size(), localHouse);
+	LogF("HANDOVER: took over from peer %d at frame %d with %d frames to give out, as house %d (term %u)", fromPeer,
+		g_closedThrough, (int)g_eventFrames.size(), localHouse, term);
 
 	uint8_t ack[16];
 	Writer w { ack, sizeof(ack) };
 	w.Header(MsgHandoverAck);
 	w.U32(g_config.GameId);
+	w.U32(term);
 	Send(fromPeer, ack, w.len);
 	return true;
 }
@@ -1625,6 +1832,8 @@ bool V5Host::Start(const Config& config, SendFn send)
 	g_config = config;
 	g_send = send;
 	g_epoch = Clock::now();
+	ResetState();
+	g_term = 1;
 	g_state = GameState::Waiting;
 	g_slots.clear();
 	g_eventFrames.clear();
@@ -1636,7 +1845,7 @@ bool V5Host::Start(const Config& config, SendFn send)
 	g_lastComparedFrame = -1;
 	g_desyncCount = 0;
 	g_firstDesyncFrame = -1;
-	g_minorityRemoved = false;
+	g_desyncEnded = false;
 	g_firstHello = {};
 
 	g_running = true;
@@ -1667,6 +1876,32 @@ bool V5Host::IsRunning()
 	return g_running.load();
 }
 
+uint32_t V5Host::Term()
+{
+	return g_term.load();
+}
+
+bool V5Host::IsHandingOver()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	return g_frozen;
+}
+
+void V5Host::Abandon()
+{
+	if (!g_running.load())
+		return;
+
+	// Not EndGame: the clients carry on with the sequencer that replaced this one.
+	{
+		std::lock_guard<std::mutex> lock(g_lock);
+		LogF("a later sequencer took over; this one (term %u) stops at frame %d", g_term.load(), g_closedThrough);
+	}
+	g_running = false;
+	if (g_thread.joinable())
+		g_thread.join();
+}
+
 void V5Host::Deliver(int peer, const uint8_t* data, int len)
 {
 	if (!g_running.load() || len <= 0 || len > 2048)
@@ -1675,6 +1910,13 @@ void V5Host::Deliver(int peer, const uint8_t* data, int len)
 	std::lock_guard<std::mutex> in(g_inLock);
 	if (g_inbound.size() < 4096)
 		g_inbound.emplace_back(peer, std::vector<uint8_t>(data, data + len));
+}
+
+void V5Host::SetPeerHouses(const int (&houses)[8])
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	std::copy(std::begin(houses), std::end(houses), std::begin(g_peerHouses));
+	g_peerHousesKnown = true;
 }
 
 bool V5Host::OthersStillPlaying()

@@ -495,9 +495,12 @@ namespace
 		g_error.assign(reinterpret_cast<const char*>(text), n);
 		LogF("[V5] server error %u: %s", code, g_error.c_str());
 
-		// Before the game runs an error is fatal; afterwards it is only reported.
+		// Before the game runs an error is fatal; afterwards it is only reported, unless the server
+		// has removed this player (code 9) and won't send it any more frames.
 		if (g_state < V5Net::State::Running)
 			SetState(V5Net::State::Failed);
+		else if (code == 9 && g_state == V5Net::State::Running)
+			SetState(V5Net::State::Ended);
 	}
 
 	void HandleDatagram(const uint8_t* data, int len, DWORD now)

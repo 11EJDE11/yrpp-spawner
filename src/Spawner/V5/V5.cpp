@@ -63,6 +63,7 @@ int V5::Slot = 0;
 unsigned long long V5::Token = 0;
 int V5::BufferFrames = 1;
 int V5::StartFrame = 0;
+bool V5::HasRun = false;
 
 namespace
 {
@@ -225,8 +226,16 @@ namespace
 
 		V5::ApplyEngineSettings();
 
+		// The held orders were given before anything now in the OutList: they go first.
+		auto& outList = EventClass::OutList;
+		std::vector<EventClass> newer;
+		for (int i = 0; i < outList.Count; ++i)
+			newer.push_back(outList[i]);
+		outList.Init();
 		for (auto& event : g_heldForSwitch)
-			EventClass::OutList.Add(event);
+			outList.Add(event);
+		for (auto& event : newer)
+			outList.Add(event);
 
 		Debug::Log("[V5] switched from the lockstep at frame %d: dropped %d of its queued events, %d orders kept for V5\n",
 			frame, dropped, (int)g_heldForSwitch.size());
@@ -527,9 +536,21 @@ namespace
 			}
 			case 7: // a host-clocked game's host handed the sequencer over
 			{
-				if (!p.empty() && V5HostClocked::Enabled)
-					V5HostClocked::OnNewHost(p[0]);
+				if (p.size() >= 5 && V5HostClocked::Enabled)
+				{
+					uint32_t term;
+					std::memcpy(&term, p.data() + 1, 4);
+					V5HostClocked::OnNewHost(p[0], term);
+				}
 				break;
+			}
+			case 8: // out of sync with no majority: the game ends for everyone
+			{
+				Debug::Log("[V5] the server ended the game: out of sync with no majority\n");
+				g_endReason = "ended: out of sync";
+				FailGame(L"V5: the game went out of sync, and with no majority to keep playing it has ended.\n\n"
+					L"A sync log (SYNC*.TXT) was written for the developers.");
+				return;
 			}
 			default:
 				break;
@@ -591,6 +612,7 @@ namespace
 		{
 			V5::Slot = house;
 			V5Net::SetSlot((uint8_t)house);
+			V5HostClocked::NoteHouses();
 		}
 
 		std::string mapText;
@@ -850,6 +872,7 @@ void V5::QueueAI()
 		if (!RunBarrier())
 			return;
 		g_barrierDone = true;
+		V5::HasRun = true;
 		g_lastExecuted = frame - 1;
 	}
 
@@ -877,7 +900,8 @@ void V5::QueueAI()
 			const auto state = V5Net::GetState();
 			if (state == V5Net::State::Ended || state == V5Net::State::Failed)
 			{
-				FailGame(L"V5: the server ended the game.");
+				const std::string err = V5Net::GetError();
+				FailGame(err.empty() ? std::wstring(L"V5: the server ended the game.") : L"V5: " + Widen(err));
 				return;
 			}
 
@@ -894,7 +918,9 @@ void V5::QueueAI()
 				Print(L"V5: waiting for the server (your connection)...", 0);
 			}
 
-			if (waited >= 120000)
+			// A host-clocked game's host removes a player it hasn't heard for 30 s, and says so if it
+			// hears it again; as long without frames means the host has gone.
+			if (waited >= (V5HostClocked::Enabled ? 30000u : 120000u))
 			{
 				FailGame(L"V5: lost connection to the server.");
 				return;
@@ -1048,7 +1074,9 @@ DEFINE_HOOK(0x648350, WaitToExit_V5, 0x5)
 {
 	enum { Return = 0x648340 };
 
-	if (!V5::Enabled || (!V5::RelayActive && !V5HostClocked::Enabled) || (int)Unsorted::CurrentFrame < V5::StartFrame)
+	// Only a game V5 ran: one that stayed in the lockstep (an automatic one that never switched)
+	// needs the engine's wait like any other.
+	if (!V5::Enabled || (!V5::RelayActive && !V5HostClocked::Enabled) || !V5::HasRun)
 		return 0;
 
 	Debug::Log("[V5] skipping the engine's end-of-game peer wait at frame %d\n", (int)Unsorted::CurrentFrame);

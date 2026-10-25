@@ -52,11 +52,19 @@ namespace V5Host
 		int ExpectedPlayers = 0;  // the host and every peer
 		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the best other player's RTT
 		int MaxDatagram = 1000;   // what fits in the game's connection (the tunnel) with its header
+		int StartBarrierSeconds = 120; // how long to wait for everyone's HELLO before starting without them
 	};
 
 	bool Start(const Config& config, SendFn send);
 	void Stop();
 	bool IsRunning();
+
+	// Which sequencer this is (see g_term): 1 for the first host, more for each successor.
+	uint32_t Term();
+	// A sequencer with a higher term has taken over from this one: it stops without ending the game.
+	void Abandon();
+	// The host has frozen its clock to hand over.
+	bool IsHandingOver();
 
 	void Deliver(int peer, const uint8_t* data, int len);
 
@@ -78,9 +86,15 @@ namespace V5Host
 
 	// A datagram that is part of a handover, to a player that isn't the host (yet).
 	bool IsHandoverPart(const uint8_t* data, int len);
+	// The term the successor of that handover would have; 0 if it isn't a part.
+	uint32_t HandoverPartTerm(const uint8_t* data, int len);
 	// The successor: takes a part of the handover; once it has all of them it starts the
 	// sequencer from that state, as house localHouse. True once started.
 	bool ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int localHouse, const Config& config, SendFn send);
+
+	// Which house plays on each of the game's connections (peer index -> house), from the game thread
+	// once the houses exist. A HELLO is accepted only for the house of the connection it came on.
+	void SetPeerHouses(const int (&houses)[8]);
 
 	// Messages for the debug log, drained by the game thread.
 	bool PopLogLine(std::string& out);
