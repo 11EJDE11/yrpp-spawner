@@ -41,6 +41,7 @@
 #include "Telemetry.h"
 
 #include <Spawner/FastRetransmit.h>
+#include <Spawner/FaultInject.h>
 #include <Spawner/ProtocolZero.LatencyLevel.h>
 #include <Spawner/V5/V5.h>
 #include <Spawner/V5/V5HostClocked.h>
@@ -417,12 +418,12 @@ namespace
 				"\"mode\":\"%s\",\"frames\":%d,\"queue_ms\":%.1f,\"queue_max_ms\":%.1f,\"in_queue_ms\":%.0f,"
 				"\"since_frame_ms\":%.0f,\"frame_max_ms\":%.1f,\"slow_frames\":%d,"
 				"\"delay_ms\":%s,\"delay_frames\":%s,\"unmatched\":%d,"
-				"\"maxahead\":%d,\"fsr\":%d,\"fps\":%d,\"latency_level\":%d,\"peers\":%s",
+				"\"maxahead\":%d,\"fsr\":%d,\"fps\":%d,\"latency_level\":%d,\"peers\":%s,\"faults\":%s",
 				ModeName(), frames, w.QueueMs, w.LongestQueueMs, queueNowMs,
 				now - g_lastFrameAtMs.load(), w.LongestFrameMs, w.SlowFrames,
 				Summary(w.DelayMs).c_str(), Summary(w.DelayFrames).c_str(), w.Unmatched,
 				(int)Game::Network::MaxAhead, (int)Game::Network::FrameSendRate, (int)Game::Network::RequestedFPS,
-				(int)LatencyLevel::CurentLatencyLevel, peerJson.c_str()));
+				(int)LatencyLevel::CurentLatencyLevel, peerJson.c_str(), FaultInject::Summary().c_str()));
 
 			EnumWindows(FindDialogs, 0);
 		}

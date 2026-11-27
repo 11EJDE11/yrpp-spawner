@@ -28,6 +28,7 @@
 #include <mmsystem.h>
 
 #include "V5Net.h"
+#include <Spawner/FaultInject.h>
 
 #include <algorithm>
 #include <atomic>
@@ -225,7 +226,7 @@ namespace
 
 		if (g_socket == INVALID_SOCKET)
 			return;
-		sendto(g_socket, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&g_server), sizeof(g_server));
+		FaultInject::SendTo((uintptr_t)g_socket, reinterpret_cast<const char*>(data), len, 0, &g_server, sizeof(g_server), FaultInject::ServerKey);
 		g_bytesUp += len;
 	}
 
@@ -532,7 +533,7 @@ namespace
 		w.U32(g_config.GameId);
 		w.U8(g_config.Slot);
 		w.U64(g_config.Token);
-		sendto((SOCKET)s, reinterpret_cast<const char*>(buf), w.len, 0, reinterpret_cast<const sockaddr*>(&g_server), sizeof(g_server));
+		FaultInject::SendTo((uintptr_t)s, reinterpret_cast<const char*>(buf), w.len, 0, &g_server, sizeof(g_server), FaultInject::ServerKey);
 	}
 
 	DWORD WINAPI NetThread(LPVOID)

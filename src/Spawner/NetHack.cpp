@@ -19,6 +19,7 @@
 #include "PacketRedundancy.h"
 #include "PacketBundling.h"
 #include "NetDiagnostics.h"
+#include "FaultInject.h"
 
 #include <windows.h>
 #include <stdint.h>
@@ -151,7 +152,7 @@ int WINAPI Tunnel::SendTo(
 
 	// no processing if no tunnel
 	if (!Tunnel::Port)
-		return sendto(sockfd, buf, len, flags, (struct sockaddr*)dest_addr, addrlen);
+		return FaultInject::SendTo((uintptr_t)sockfd, buf, (int)len, flags, dest_addr, addrlen, ntohs(dest_addr->sin_port));
 	if (len > sizeof(TempBuf) - 4)
 	{
 		WSASetLastError(WSAEMSGSIZE);
@@ -169,7 +170,7 @@ int WINAPI Tunnel::SendTo(
 	sendDest.sin_port = Tunnel::Port;
 	sendDest.sin_addr.S_un.S_addr = Tunnel::Ip;
 
-	return sendto(sockfd, TempBuf, len + 4, flags, (struct sockaddr*)&sendDest, addrlen);
+	return FaultInject::SendTo((uintptr_t)sockfd, TempBuf, (int)len + 4, flags, &sendDest, addrlen, ntohs(dest_addr->sin_port));
 }
 
 int WINAPI Tunnel::RecvFrom(
