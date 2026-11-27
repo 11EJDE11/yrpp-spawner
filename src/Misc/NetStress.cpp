@@ -72,6 +72,8 @@ namespace NetStress
 		int BusyFrom;
 		int BusyTo;
 		wchar_t LeaveName[32];
+		int CrashFrame;
+		wchar_t CrashName[32];
 	} Config;
 
 	std::mt19937 Generator;
@@ -98,6 +100,10 @@ namespace NetStress
 		Config.BusyFrom = GetPrivateProfileIntA("NetStress", "BusyFrom", 0, path);
 		Config.BusyTo = GetPrivateProfileIntA("NetStress", "BusyTo", 0x7FFFFFFF, path);
 		GetPrivateProfileStringW(L"NetStress", L"LeaveName", L"", Config.LeaveName, (DWORD)std::size(Config.LeaveName),
+			std::wstring(path, path + strlen(path)).c_str());
+		// CrashFrame=F, CrashName=N: player N's game crashes at frame F (an access violation), as a real crash would.
+		Config.CrashFrame = GetPrivateProfileIntA("NetStress", "CrashFrame", 0, path);
+		GetPrivateProfileStringW(L"NetStress", L"CrashName", L"", Config.CrashName, (DWORD)std::size(Config.CrashName),
 			std::wstring(path, path + strlen(path)).c_str());
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
 		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
@@ -237,6 +243,12 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 	}
 
 	LastFrame = frame;
+
+	if (Config.CrashFrame > 0 && frame >= Config.CrashFrame && Config.CrashName[0] && _wcsicmp(pPlayer->UIName, Config.CrashName) == 0)
+	{
+		Debug::Log("[NetStress] Crashing at frame %d.\n", frame);
+		*reinterpret_cast<volatile int*>(0x10) = frame;
+	}
 
 	const bool leaving = Config.LeaveFrame > 0 && frame >= Config.LeaveFrame && Config.LeaveName[0]
 		&& _wcsicmp(pPlayer->UIName, Config.LeaveName) == 0;

@@ -27,6 +27,7 @@
 #include <Spawner/FastRetransmit.h>
 #include <Spawner/PacketBundling.h>
 #include <Spawner/GlobalPacketExt.h>
+#include "V5Relay.h"
 #include <Ext/Event/Body.h>
 #include <Misc/Telemetry.h>
 #include <Utilities/Debug.h>
@@ -303,6 +304,45 @@ void V5HostClocked::Stop()
 		Debug::Log("[V5] the sequencer on this machine stops %lums after this player's game ended\n", GetTickCount() - start);
 		V5Host::Stop();
 	}
+	DrainLog();
+}
+
+void V5HostClocked::StopAfterCrash()
+{
+	if (!V5Host::IsRunning())
+	{
+		DrainLog();
+		return;
+	}
+
+	const DWORD start = GetTickCount();
+	const int successor = V5Host::BeginHandover();
+	if (successor >= 0)
+	{
+		while (!V5Host::HandoverDone() && GetTickCount() - start < 3000)
+		{
+			// The successor's ack comes in on the engine's socket: read it dry, through the receive
+			// hook that takes V5's datagrams out; the engine's own are dropped, as nothing will read them.
+			const int socket = EngineSocket;
+			if (socket != -1)
+			{
+				for (int i = 0; i < 64; ++i)
+				{
+					char buf[2048];
+					sockaddr_in from {};
+					int fromLen = sizeof(from);
+					if (V5Relay::RecvFrom(socket, buf, sizeof(buf), 0, &from, &fromLen) == -1)
+						break;
+				}
+			}
+			DrainLog();
+			Sleep(5);
+		}
+		Debug::Log("[V5] crashed: %s (first offered to house %d) after %lums\n", V5Host::HandoverDone()
+			? "handed the sequencer over" : "couldn't hand the sequencer over", successor, GetTickCount() - start);
+	}
+
+	V5Host::Stop();
 	DrainLog();
 }
 

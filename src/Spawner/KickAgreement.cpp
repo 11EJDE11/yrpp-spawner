@@ -156,6 +156,8 @@ namespace
 	bool VotedOut = false;
 	int VotedOutTimeouts = 0;
 	bool HasLeft = false;      // this player gave up its wait and is leaving: it takes no further part
+	bool Crashed[MaxPlayers] = {}; // houses whose game said it crashed: removed as soon as no other removal is open
+	bool CrashSent = false;        // this player's own crash request went out
 	constexpr DWORD VoteRequestEveryMs = 5000;
 
 	std::vector<unsigned long long> Seen; // packets already handled and passed on
@@ -1034,6 +1036,14 @@ bool KickAgreement::Handle_Global_Packet(const ExtGlobalPacketType* packet, cons
 	switch (packet->Command)
 	{
 	case EXT_NET_KICK_REQUEST:
+		// A player asking for its own removal: its game crashed. Every player remembers it, so whoever
+		// decides - another removal may be open now, or the master may change - removes it next.
+		if (kick.ByVote && kick.FromID == kick.TargetID && Valid_House(kick.TargetID) && kick.TargetID != Me()
+			&& !Crashed[kick.TargetID] && CutoffFrame[kick.TargetID] < 0)
+		{
+			Crashed[kick.TargetID] = true;
+			Debug::Log("[KickAgreement] House %d's game crashed (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
+		}
 		if (!Decision.Active && !VotedOut && Valid_House(kick.TargetID) && Valid_House(kick.FromID) && kick.TargetID != Me()
 			&& (kick.TargetID == Master() ? Deputy() : Master()) == Me()
 			&& Connected(kick.TargetID) && Connected(kick.FromID)
@@ -1115,6 +1125,27 @@ void KickAgreement::Update()
 	{
 		RemoveEveryone = false;
 		Remove_Everyone();
+	}
+
+	// A player whose game crashed, once no other removal is open.
+	if (!Decision.Active && !VotedOutLogged && Applicable())
+	{
+		for (int house = 0; house < MaxPlayers; house++)
+		{
+			if (!Crashed[house])
+				continue;
+			if (!Connected(house) || CutoffFrame[house] >= 0)
+			{
+				Crashed[house] = false;
+				continue;
+			}
+			if ((house == Master() ? Deputy() : Master()) == Me())
+			{
+				Debug::Log("[KickAgreement] Removing house %d: its game crashed.\n", house);
+				Start_Decision(house, -1, true);
+			}
+			break;
+		}
 	}
 
 	if (!Decision.Active)
@@ -1221,8 +1252,42 @@ void KickAgreement::Reset()
 	CutOff = false;
 	RemoveEveryone = false;
 	LastRemovalTick = 0;
+	std::fill(std::begin(Crashed), std::end(Crashed), false);
+	CrashSent = false;
 	Seen.clear();
 	Cancelled.clear();
+}
+
+void KickAgreement::On_Crash()
+{
+	if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !Applicable())
+		return;
+	CrashSent = true;
+
+	// Sent as a vote: the player is gone for sure, so nobody waits to see whether others still hear it.
+	const int me = Me();
+	const int decider = me == Master() ? Deputy() : Master();
+	if (!Valid_House(decider))
+		return;
+
+	Debug::Log("[KickAgreement] This game has crashed at frame %d; asking house %d to remove this player now.\n",
+		Unsorted::CurrentFrame, decider);
+
+	ExtGlobalPacketType packet {};
+	packet.Command = EXT_NET_KICK_REQUEST;
+	packet.Kick.DecisionID = NextRequestID++;
+	packet.Kick.MasterID = static_cast<char>(decider);
+	packet.Kick.TargetID = static_cast<char>(me);
+	packet.Kick.ByVote = 1;
+	Send(packet);
+
+	// The engine sends global packets again until they are acknowledged, but this process won't be
+	// there for that: a few more copies now (each player handles the request once).
+	for (int i = 0; i < 2; i++)
+	{
+		Sleep(15);
+		Broadcast(packet);
+	}
 }
 
 void KickAgreement::Before_Execute_DoList()

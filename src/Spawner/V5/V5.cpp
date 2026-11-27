@@ -77,6 +77,7 @@ namespace
 	// ------------------------------------------------------------- engine bindings
 
 	constexpr int EventSize = 0x6F;
+	constexpr uint8_t ByeCrashed = 9; // the BYE's reason when this player's game crashed
 	constexpr int HeaderSize = 0xE; // FRAMEINFO header the codec expects before the events
 	constexpr int MaxBlobBudget = 700; // keeps a blob well inside one datagram
 
@@ -1604,6 +1605,21 @@ void V5::Shutdown(int reason)
 	WriteStatsFile(reason);
 	V5Net::Stop((uint8_t)reason);
 	V5HostClocked::Stop();
+}
+
+bool V5::OnCrash()
+{
+	if (!Active)
+		return false;
+
+	Active = false;
+	DrainNetLog();
+	Debug::Log("[V5] this game crashed at frame %d; telling the others\n", (int)Unsorted::CurrentFrame);
+	Telemetry::Note("v5_crashed", "");
+	V5Net::Stop(ByeCrashed);
+	if (V5HostClocked::Enabled)
+		V5HostClocked::StopAfterCrash();
+	return true;
 }
 
 bool V5::SkipFrameWait()

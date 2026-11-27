@@ -96,6 +96,11 @@ public:
 	static void OnAfterMainLoop();
 	static void Shutdown(int reason);
 
+	// This player's game has crashed (the top-level exception handler): tell the host this player has
+	// gone, or as the host hand the sequencer over now, rather than leave the others to find out from
+	// the silence. False if V5 isn't running (the lockstep's removal applies instead).
+	static bool OnCrash();
+
 	// Pacing: frames available but not yet executed beyond the playout buffer.
 	static bool SkipFrameWait();
 	// SmoothSwitch: the frame wait, done here and longer, in the last frames before the switch.

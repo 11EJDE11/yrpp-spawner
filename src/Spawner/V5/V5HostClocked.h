@@ -98,6 +98,10 @@ namespace V5HostClocked
 	// started again a few seconds into it, with hostHouse sequencing, as a game switching from the
 	// lockstep does. False if it can't be (that house's player is gone).
 	void StopForReload();
+
+	// The host's game crashed: hand the sequencer over at once, waiting at most a few seconds, and
+	// reading only the socket meanwhile - none of the engine's code, in a game that has just crashed.
+	void StopAfterCrash();
 	bool PrepareRestart(int hostHouse);
 
 	// Crash takeover: the sequencer's machine has gone silent with no handover (a crash, a kill). The
