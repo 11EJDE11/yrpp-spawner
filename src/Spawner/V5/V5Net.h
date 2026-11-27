@@ -135,6 +135,9 @@ namespace V5Net
 	void ReportCrc(int frame, uint32_t crc);
 	void SetPacing(int executedFrame, int behind, int logicMsX10, int renderMsX10, uint8_t flags);
 
+	// This player's desync panel is open: the sequencer waits for it rather than deciding alone.
+	void SetPanelOpen(bool open);
+
 	// Sends an uplink datagram now from the calling thread (the network thread also sends a
 	// heartbeat whenever nothing has gone out for a frame's time).
 	void FlushUp();

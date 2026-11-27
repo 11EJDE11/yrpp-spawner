@@ -189,6 +189,7 @@ namespace
 	// (see V5Host::ResolveDesync*); this player's desync panel opens once for each such pause.
 	bool g_dumped = false;
 	int g_handledPauseId = -1;
+	int g_perfReports = 0; // UpdatePerf's windows grow from 16 frames to 128 with each report
 	bool g_desyncPaused = false;   // the clock is stopped for the panels, as far as this player knows
 	int g_pauseClosed = -1;        // the last frame closed before it stopped
 	int g_pauseSeqHouse = -1;      // the house sequencing then
@@ -485,6 +486,11 @@ namespace
 
 		const int frame = Unsorted::CurrentFrame;
 		Debug::Log("[V5] out of sync in an even split at frame %d: this side plays on alone\n", frame);
+		// Tell the others this player has gone, as the lockstep's panel does: in V5 the engine's
+		// connection timeouts don't run, so they would keep this player's node (waiting for it at
+		// a later panel, counting it at a restart). Their sign-off handling removes it through the
+		// stream; the house has already left it by an EXIT.
+		DesyncDialog.Send_Sign_Off();
 		{
 			char note[64];
 			sprintf_s(note, "frame %d pause closed %d", frame, g_pauseClosed);
@@ -546,7 +552,9 @@ namespace
 				removed |= 1u << h;
 		}
 
+		V5Net::SetPanelOpen(true);
 		const auto action = DesyncDialog.Handle_V5_Desync(frame, houses.data(), crcs.data(), (int)houses.size(), survivors);
+		V5Net::SetPanelOpen(false);
 
 		static const char* const names[] = { "none", "continue", "removed", "split", "quit", "load" };
 		{
@@ -560,6 +568,9 @@ namespace
 		switch (action)
 		{
 		case DESYNC_V5_NONE:
+			// Not handled (a panel was already open): take it again when the pause is repeated,
+			// rather than never.
+			g_handledPauseId = -1;
 			break;
 
 		case DESYNC_V5_LOAD:
@@ -721,6 +732,8 @@ namespace
 					std::memcpy(&g_pauseClosed, &p[trailer + 7], 4);
 					g_desyncPaused = true;
 
+					// A decision kept from an earlier pause doesn't belong to this one.
+					V5HostClocked::ClearPendingResolve();
 					OnDesyncPause(frame, houses, crcs, survivors);
 
 					// The game ended here, or went back to the engine, or a save is loaded before the next frame.
@@ -989,11 +1002,10 @@ namespace
 		// The sequencer sets the game speed from these: the first figures come after 16 frames
 		// (a slow PC used to be ~3 s behind before its first 128-frame report), then the windows
 		// grow to 128 for steadier ones.
-		static int reports = 0;
-		const int window = reports == 0 ? 16 : reports == 1 ? 32 : reports == 2 ? 64 : 128;
+		const int window = g_perfReports == 0 ? 16 : g_perfReports == 1 ? 32 : g_perfReports == 2 ? 64 : 128;
 		if (frames >= window)
 		{
-			++reports;
+			++g_perfReports;
 			const int processX10 = ticks * 10 / frames;
 			// Render: per frame drawn. Logic: Process less the drawing actually done, spread over
 			// every frame - frames skipped drew nothing, so taking a whole render off each would
@@ -1017,6 +1029,7 @@ namespace
 	// started again after a desync's save was loaded).
 	void ResetSession()
 	{
+		g_perfReports = 0;
 		g_barrierDone = false;
 		g_failed = false;
 		g_lastInjected = -1;
@@ -1167,6 +1180,15 @@ void V5::AfterReload()
 	// until then, and hands over as a game switching from it does (BeforeSwitch, SwitchFromLockstep).
 	const int frame = Unsorted::CurrentFrame;
 	const int start = std::max(frame + RestartDelayFrames, g_restartNotBefore);
+
+	// Who sequences from here must be the same on every machine and someone still in the game.
+	// The pause's host may have left (quit the panel, failed the load) or handed over in between,
+	// and machines can know different ones. The game master is agreed by everyone and kept up to
+	// date as players leave (SessionExt, the sign-offs during the load are already applied), so
+	// it sequences the loaded game.
+	const int master = SessionClass::Instance.MasterPlayerID();
+	if (master >= 0)
+		g_restartHost = master;
 
 	if (!V5HostClocked::PrepareRestart(g_restartHost))
 	{

@@ -147,6 +147,7 @@ namespace
 	int g_logicX10 = 0;
 	int g_renderX10 = 0;
 	uint8_t g_upFlags = 0;
+	constexpr uint8_t UpFlagPanelOpenBit = 0x04; // V5Host UpFlagPanelOpen
 	DWORD g_lastUpAt = 0;
 	DWORD g_lastHelloAt = 0;
 	DWORD g_lastRelayHelloAt = 0;
@@ -753,7 +754,9 @@ void V5Net::Stop(uint8_t byeReason)
 	g_running = false;
 	if (g_thread)
 	{
-		WaitForSingleObject(g_thread, 500);
+		// The thread must be gone before a restart in the same game starts another (V5::AfterReload).
+		if (WaitForSingleObject(g_thread, 5000) != WAIT_OBJECT_0)
+			LogF("[V5] WARNING: the network thread didn't stop within 5 s");
 		CloseHandle(g_thread);
 		g_thread = nullptr;
 	}
@@ -875,6 +878,14 @@ void V5Net::ReportCrc(int frame, uint32_t crc)
 		g_crcs.pop_front();
 }
 
+void V5Net::SetPanelOpen(bool open)
+{
+	if (open)
+		g_upFlags |= UpFlagPanelOpenBit;
+	else
+		g_upFlags &= (uint8_t)~UpFlagPanelOpenBit;
+}
+
 void V5Net::SetPacing(int executedFrame, int behind, int logicMsX10, int renderMsX10, uint8_t flags)
 {
 	std::lock_guard<std::mutex> lock(g_lock);
@@ -882,7 +893,8 @@ void V5Net::SetPacing(int executedFrame, int behind, int logicMsX10, int renderM
 	g_behind = behind;
 	g_logicX10 = logicMsX10;
 	g_renderX10 = renderMsX10;
-	g_upFlags = flags;
+	// The panel-open bit is set apart (SetPanelOpen) and kept.
+	g_upFlags = (uint8_t)((flags & ~UpFlagPanelOpenBit) | (g_upFlags & UpFlagPanelOpenBit));
 }
 
 void V5Net::FlushUp()

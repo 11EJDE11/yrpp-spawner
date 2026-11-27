@@ -80,6 +80,8 @@ namespace V5HostClocked
 	bool IsSequencer();
 	bool ResolveDesyncContinue(uint32_t removedHouses);
 	bool ResolveDesyncLoad();
+	// Forgets a decision kept for a handover (a new pause has begun).
+	void ClearPendingResolve();
 
 	// The house sequencing now, as this machine follows it; -1 if none.
 	int CurrentHostHouse();

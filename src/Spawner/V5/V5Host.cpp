@@ -64,6 +64,9 @@ namespace
 	constexpr uint8_t HelloFlagReady = 0x01;
 	constexpr uint8_t UpFlagCatchingUp = 0x01;
 	constexpr uint8_t UpFlagStalled = 0x02;
+	constexpr uint8_t UpFlagPanelOpen = 0x04;
+	// However long a panel is open, the game master decides; past this the sequencer does.
+	constexpr int DesyncPanelMaxSeconds = 900;
 
 	constexpr uint8_t SlotOk = 1;
 	constexpr uint8_t SlotUnstable = 2;
@@ -162,6 +165,7 @@ namespace
 		int LogicX10 = 0;
 		int RenderX10 = 0;
 		uint8_t UpFlags = 0;
+		Clock::time_point FarBehindSince {}; // AdaptRate's catch-up: far behind since then
 		int CatchUpReports = 0;
 		int StallReports = 0;
 		long long CommandsAssigned = 0;
@@ -1258,7 +1262,17 @@ namespace
 		Slot* farBehind = nullptr;
 		for (auto& [house, s] : g_slots)
 		{
-			if (s.Active() && !s.DisconnectNotified && s.Behind > std::max(8.0, fps / 4)
+			// Persistently: a burst of frames after a network hitch puts a client briefly behind and
+			// clears within a second; that mustn't slow the game for everyone.
+			const double far = std::max(8.0, fps / 4);
+			if (!s.Active() || s.DisconnectNotified || s.Behind <= far)
+			{
+				s.FarBehindSince = {};
+				continue;
+			}
+			if (s.FarBehindSince == Clock::time_point {})
+				s.FarBehindSince = now;
+			if (now - s.FarBehindSince >= std::chrono::milliseconds(2000)
 				&& (!farBehind || s.Behind > farBehind->Behind))
 				farBehind = &s;
 		}
@@ -1513,7 +1527,15 @@ namespace
 		if (active < 2)
 			ResumeClock(now, "fewer than two players left");
 		else if (!g_pauseLoadChosen && now - g_pausedAt >= std::chrono::seconds(DesyncPauseSeconds))
-			DesyncFallback(now);
+		{
+			// A player's panel is still open: the lockstep's panel waits for the game master however
+			// long, so this does too (up to a limit), instead of deciding from under it.
+			bool panelOpen = false;
+			for (auto& [house, s] : g_slots)
+				panelOpen |= s.Active() && (s.UpFlags & UpFlagPanelOpen) != 0;
+			if (!panelOpen || now - g_pausedAt >= std::chrono::seconds(DesyncPanelMaxSeconds))
+				DesyncFallback(now);
+		}
 	}
 
 	void RunningHousekeeping(Clock::time_point now)

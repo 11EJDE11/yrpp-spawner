@@ -328,10 +328,43 @@ bool V5HostClocked::IsSequencer()
 	return Enabled && V5Host::IsRunning();
 }
 
+namespace
+{
+	// This machine's panel decided while another machine sequenced. If the sequencer hands over to
+	// this one with the clock still stopped (its player quit the panel), the decision is applied
+	// here, or nobody would resolve the pause.
+	enum class PendingResolve { None, Continue, Load };
+	PendingResolve g_pendingResolve = PendingResolve::None;
+	uint32_t g_pendingRemoved = 0;
+
+	void ApplyPendingResolve()
+	{
+		if (g_pendingResolve == PendingResolve::None || !V5Host::IsRunning() || !V5Host::IsDesyncPaused())
+			return;
+		const auto what = g_pendingResolve;
+		g_pendingResolve = PendingResolve::None;
+		Debug::Log("[V5] applying this player's desync decision as the new sequencer\n");
+		if (what == PendingResolve::Continue)
+			V5Host::ResolveDesyncContinue(g_pendingRemoved);
+		else
+			V5Host::ResolveDesyncLoad();
+	}
+}
+
+void V5HostClocked::ClearPendingResolve()
+{
+	g_pendingResolve = PendingResolve::None;
+}
+
 bool V5HostClocked::ResolveDesyncContinue(uint32_t removedHouses)
 {
-	if (!Enabled || !V5Host::IsRunning())
+	if (!Enabled)
 		return false;
+	g_pendingResolve = PendingResolve::Continue;
+	g_pendingRemoved = removedHouses;
+	if (!V5Host::IsRunning())
+		return false;
+	g_pendingResolve = PendingResolve::None;
 	const bool resolved = V5Host::ResolveDesyncContinue(removedHouses);
 	DrainLog();
 	return resolved;
@@ -339,8 +372,12 @@ bool V5HostClocked::ResolveDesyncContinue(uint32_t removedHouses)
 
 bool V5HostClocked::ResolveDesyncLoad()
 {
-	if (!Enabled || !V5Host::IsRunning())
+	if (!Enabled)
 		return false;
+	g_pendingResolve = PendingResolve::Load;
+	if (!V5Host::IsRunning())
+		return false;
+	g_pendingResolve = PendingResolve::None;
 	const bool resolved = V5Host::ResolveDesyncLoad();
 	DrainLog();
 	return resolved;
@@ -455,6 +492,7 @@ void V5HostClocked::OnNewHost(int house, uint32_t term)
 			HostPeer = -1;
 			V5Net::Rejoin(LocalClientSend);
 		}
+		ApplyPendingResolve();
 		return;
 	}
 
