@@ -551,6 +551,9 @@ void Spawner::InitNetwork()
 		Game::Network::PreCalcMaxAhead = pSpawnerConfig->PreCalcMaxAhead;
 
 		LatencyLevel::AllowDescent = pSpawnerConfig->AdaptiveLatencyDescent;
+		LatencyLevel::ResponseScale = std::clamp(pSpawnerConfig->LatencyScale, 25, 200);
+		LatencyLevel::ResponseAdd = std::clamp(pSpawnerConfig->LatencyAdd, 0, 30);
+		LatencyLevel::Level1MaxAhead = std::clamp(pSpawnerConfig->Level1MaxAhead, 2, 4);
 		ProtocolZero::ConnectionTimeoutFloor = pSpawnerConfig->ConnectionTimeoutFloor;
 
 		ProtocolZero::NextSendFrame = -1;

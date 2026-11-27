@@ -52,6 +52,12 @@ public:
 	// stream and game frame so all clients decide identically.
 	static bool AllowDescent;
 
+	// Test settings (shipped values 100, 0, 4): FromResponseTime picks the rung for
+	// response * ResponseScale / 100 + ResponseAdd, and rung 1 has Level1MaxAhead.
+	static int ResponseScale;
+	static int ResponseAdd;
+	static int Level1MaxAhead;
+
 	static const int EvaluationIntervalFrames = 256;
 	static const int ChangeCooldownFrames = 256;
 	static const int GoodEvaluationsRequired = 3;

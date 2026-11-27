@@ -111,8 +111,14 @@ namespace
 
 	long long WallMs()
 	{
+		// GetSystemTimePreciseAsFileTime is Windows 8+: importing it stops the DLL loading on Windows 7.
+		using PreciseFn = void(WINAPI*)(LPFILETIME);
+		static PreciseFn precise = reinterpret_cast<PreciseFn>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetSystemTimePreciseAsFileTime"));
 		FILETIME ft;
-		GetSystemTimePreciseAsFileTime(&ft);
+		if (precise)
+			precise(&ft);
+		else
+			GetSystemTimeAsFileTime(&ft);
 		const unsigned long long t = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
 		return (long long)((t - 116444736000000000ULL) / 10000ULL);
 	}

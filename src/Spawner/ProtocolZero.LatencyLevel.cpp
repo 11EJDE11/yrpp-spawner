@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <algorithm>
 #include "ProtocolZero.h"
 #include "ProtocolZero.LatencyLevel.h"
 
@@ -28,6 +29,9 @@
 LatencyLevelEnum LatencyLevel::CurentLatencyLevel = LatencyLevelEnum::LATENCY_LEVEL_INITIAL;
 unsigned char LatencyLevel::NewFrameSendRate = 3;
 bool LatencyLevel::AllowDescent = false;
+int LatencyLevel::ResponseScale = 100;
+int LatencyLevel::ResponseAdd = 0;
+int LatencyLevel::Level1MaxAhead = 4;
 int LatencyLevel::TargetMaxAhead = 0;
 
 namespace
@@ -257,6 +261,9 @@ int LatencyLevel::GetMaxAhead(LatencyLevelEnum latencyLevel)
 		/* 9 */ ,36
 	};
 
+	if (latencyLevel == LatencyLevelEnum::LATENCY_LEVEL_1)
+		return Level1MaxAhead;
+
 	return maxAhead[(int)latencyLevel];
 }
 
@@ -282,6 +289,9 @@ const wchar_t* LatencyLevel::GetLatencyMessage(LatencyLevelEnum latencyLevel)
 
 LatencyLevelEnum LatencyLevel::FromResponseTime(unsigned char rspTime)
 {
+	if (ResponseScale != 100 || ResponseAdd != 0)
+		rspTime = (unsigned char)std::clamp((int)rspTime * ResponseScale / 100 + ResponseAdd, 0, 255);
+
 	for (auto i = LatencyLevelEnum::LATENCY_LEVEL_1; i < LatencyLevelEnum::LATENCY_LEVEL_MAX; i = static_cast<LatencyLevelEnum>(1 + static_cast<char>(i)))
 	{
 		if (rspTime <= GetMaxAhead(i))
