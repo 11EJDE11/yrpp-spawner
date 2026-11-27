@@ -25,6 +25,7 @@
 
 #include "DesyncDialog.h"
 #include "DesyncDialog.Resource.h"
+#include <Misc/Telemetry.h>
 
 #include <Ext/Session/Body.h>
 #include <Spawner/Spawner.h>
@@ -1058,6 +1059,7 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 	}
 
 	Debug::Log("DesyncDialog: desync detected on frame %u.\n", current_frame);
+	Telemetry::OnDesync((int)current_frame, "lockstep", offending_event ? offending_event->HouseIndex : -1);
 	for (int i = 0; i < EventClass::DoList.Count; i++) {
 		const EventClass& event = EventClass::DoList[i];
 		if (event.Type == EventType::FrameInfo && event.Frame == current_frame) {

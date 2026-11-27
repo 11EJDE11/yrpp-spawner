@@ -18,6 +18,7 @@
 */
 
 #include <Replay/ReplaySystem.h>
+#include <Misc/Telemetry.h>
 #include "V5.h"
 
 void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
@@ -491,6 +492,7 @@ namespace
 
 				if (g_desyncFrame < 0)
 					g_desyncFrame = frame;
+				Telemetry::OnDesync(frame, "v5", (int)mine);
 
 				static bool dumped = false;
 				if (!dumped)
@@ -595,6 +597,7 @@ namespace
 		if (g_endReason.empty())
 			g_endReason = Narrow(message.c_str());
 		Debug::Log("[V5] ending game: %ls\n", message.c_str());
+		Telemetry::Note("v5_fail", Narrow(message.c_str()).c_str());
 		DrainNetLog();
 		SendStatisticsOnNetworkAbort();
 		WWMessageBox::Instance.Process(message.c_str(), L"OK", nullptr, nullptr);

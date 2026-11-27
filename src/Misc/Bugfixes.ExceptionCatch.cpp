@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Misc/Telemetry.h>
 #include <Utilities/Macro.h>
 
 int TopLevelExceptionFilter(EXCEPTION_POINTERS* ExceptionInfo)
@@ -75,6 +76,8 @@ int TopLevelExceptionFilter(EXCEPTION_POINTERS* ExceptionInfo)
 DEFINE_HOOK(0x6BE068, TopLevelExceptionHandler, 0x7)
 {
 	GET_BASE(EXCEPTION_POINTERS*, pExceptionInfo, -0x14);
+
+	Telemetry::OnCrash(pExceptionInfo);
 
 	if (TopLevelExceptionFilter(pExceptionInfo) == EXCEPTION_CONTINUE_EXECUTION)
 	{

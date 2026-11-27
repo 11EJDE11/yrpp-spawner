@@ -133,6 +133,15 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 	}
 
 	{ // V5 Options
+		// The lobby's "low lag" option (a package checkbox, SpawnIniOption=LowLagMode): host-clocked,
+		// starting in the lockstep and switching only when it would clearly be better. [V5] overrides.
+		if (pINI->ReadBool("Settings", "LowLagMode", false))
+		{
+			V5Enabled = true;
+			V5HostClocked = true;
+			V5Auto = true;
+		}
+
 		const char* pV5Section = "V5";
 		if (pINI->GetSection(pV5Section))
 		{

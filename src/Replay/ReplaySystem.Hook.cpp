@@ -28,6 +28,7 @@
 #include "ReplayStatistics.h"
 #include "ReplaySystem.h"
 #include "ReplaySystem.Internal.h"
+#include <Misc/Telemetry.h>
 
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
@@ -272,6 +273,8 @@ DEFINE_HOOK(0x6475B3, Queue_AI_Singleplayer_ReplayGameCRC, 0x8)
 // Record accepted megamissions when the game executes the DoList.
 DEFINE_HOOK(0x64C75D, ExecuteDoList_RecordAcceptedMegaMission, 0x5)
 {
+	Telemetry::OnEventExecuted(EventFromScaledDoListSlot(R->EAX<unsigned int>()));
+
 	if (ReplayState.Recording)
 		RecordExecutedEvent(EventFromScaledDoListSlot(R->EAX<unsigned int>()));
 
@@ -281,6 +284,12 @@ DEFINE_HOOK(0x64C75D, ExecuteDoList_RecordAcceptedMegaMission, 0x5)
 // Record non-megamission events when the game executes the DoList.
 DEFINE_HOOK(0x64CAC0, ExecuteDoList_RecordConsumedEvent, 0x7)
 {
+	{
+		const auto* const pEvent = EventFromScaledDoListSlot(R->EAX<unsigned int>());
+		if (pEvent && pEvent->Type != EventType::MegaMission)
+			Telemetry::OnEventExecuted(pEvent);
+	}
+
 	if (ReplayState.Recording)
 	{
 		const auto* const pEvent = EventFromScaledDoListSlot(R->EAX<unsigned int>());
@@ -428,12 +437,14 @@ DEFINE_HOOK(0x55CF13, DisconnectGracefully_FlushReplayBuffers, 0x5)
 // Game_Exit, the last point before the process goes away.
 DEFINE_HOOK(0x6BEC60, Game_Exit_FlushReplayBuffers, 0x5)
 {
+	Telemetry::OnProcessExit();
 	StopReplaySystem();
 	return 0;
 }
 
 DEFINE_HOOK(0x48CEAF, MainGame_GameLoopFinished_FlushReplayBuffers, 0x5)
 {
+	Telemetry::OnGameLoopFinished();
 	StopReplaySystem();
 	return 0;
 }
