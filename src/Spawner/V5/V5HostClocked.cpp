@@ -316,7 +316,7 @@ void V5HostClocked::StopAfterCrash()
 	}
 
 	const DWORD start = GetTickCount();
-	const int successor = V5Host::BeginHandover();
+	const int successor = V5Host::BeginHandover(true);
 	if (successor >= 0)
 	{
 		while (!V5Host::HandoverDone() && GetTickCount() - start < 3000)

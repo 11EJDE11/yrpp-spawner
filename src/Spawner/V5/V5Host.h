@@ -102,7 +102,7 @@ namespace V5Host
 	// host's house, and they carry on with it.
 
 	// The host: starts handing over. The successor's house, or -1 if there is nobody to hand to.
-	int BeginHandover();
+	int BeginHandover(bool crashed = false); // crashed: the host's own house is destroyed, as a lost player's is
 	// The host: the successor has taken over and everyone has been told.
 	bool HandoverDone();
 

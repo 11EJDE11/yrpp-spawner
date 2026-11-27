@@ -75,6 +75,8 @@ namespace
 
 	// The engine's EXIT event, packed: type 0x13 with an empty payload.
 	const std::vector<uint8_t> ExitBlob { 0x13 };
+	constexpr uint8_t ByeCrashed = 9; // a BYE's reason: the player's game crashed (V5::OnCrash)
+	const std::vector<uint8_t> DestructBlob { 0x08 }; // EventType::Destruct: the house is destroyed (Flag_To_Die)
 
 	// The server's defaults (ServiceOptions.cs TunnelV5Options).
 	constexpr int MinCopies = 2;
@@ -599,7 +601,12 @@ namespace
 
 	// ---------------------------------------------------------------- start / exit
 
-	void ExitSlot(Slot& slot, const std::string& reason, bool announce)
+	// destroy: the player didn't leave by itself (lost, crashed, never loaded). In the lockstep the
+	// engine removes such a player with a REMOVEPLAYER, which destroys its house (Flag_To_Die), so the
+	// others can win; an EXIT alone only drops its connection and leaves the house standing. A DESTRUCT
+	// from the house before its EXIT does the same here. A player that leaves by itself has already
+	// sent whatever its own quitting sends.
+	void ExitSlot(Slot& slot, const std::string& reason, bool announce, bool destroy = false)
 	{
 		if (slot.Exited)
 			return;
@@ -609,6 +616,8 @@ namespace
 
 		if (g_state == GameState::Running && slot.House >= 0)
 		{
+			if (destroy)
+				Assign((uint8_t)slot.House, DestructBlob);
 			const int frame = Assign((uint8_t)slot.House, ExitBlob);
 			LogF("EXIT injected for house %d at frame %d: %s", slot.House, frame, reason.c_str());
 		}
@@ -722,7 +731,7 @@ namespace
 		for (auto& [house, slot] : g_slots)
 		{
 			if (!slot.Joined || !slot.Ready)
-				ExitSlot(slot, "did not load in time", true);
+				ExitSlot(slot, "did not load in time", true, true);
 		}
 
 		// Switching mid-game, a player that never said HELLO is still in the lockstep, stuck: its house
@@ -740,7 +749,7 @@ namespace
 				slot.Peer = peer;
 				slot.Name = "house " + std::to_string(house);
 				LogF("House %d (peer %d) never joined the switch", house, peer);
-				ExitSlot(slot, "did not join in time", true);
+				ExitSlot(slot, "did not join in time", true, true);
 			}
 		}
 
@@ -1022,7 +1031,8 @@ namespace
 			return;
 
 		LogF("BYE house %d reason %u", pSlot->House, reason);
-		ExitSlot(*pSlot, reason == 0 ? "left the game" : "left the game (reason " + std::to_string(reason) + ")", true);
+		ExitSlot(*pSlot, reason == ByeCrashed ? "crashed" : reason == 0 ? "left the game" : "left the game (reason " + std::to_string(reason) + ")",
+			true, reason == ByeCrashed);
 	}
 
 	void HandleDatagram(int peer, const uint8_t* data, int len)
@@ -1577,7 +1587,7 @@ namespace
 			if (silent > DisconnectSeconds)
 			{
 				LogF("House %d silent for %.1f s - removing", house, silent);
-				ExitSlot(s, "lost connection", true);
+				ExitSlot(s, "lost connection", true, true);
 			}
 			else if (silent > 5 && !s.DisconnectNotified)
 			{
@@ -2261,7 +2271,7 @@ namespace
 	}
 }
 
-int V5Host::BeginHandover()
+int V5Host::BeginHandover(bool crashed)
 {
 	std::lock_guard<std::mutex> lock(g_lock);
 	if (g_state != GameState::Running || g_frozen)
@@ -2284,7 +2294,7 @@ int V5Host::BeginHandover()
 
 	// The host's own player leaves: its EXIT goes in now, so the successor has it.
 	if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer))
-		ExitSlot(*pLocal, "left the game", true);
+		ExitSlot(*pLocal, crashed ? "crashed" : "left the game", true, crashed);
 
 	g_triedSuccessors.clear();
 	Slot* pNext = PickSuccessor();
@@ -2478,7 +2488,7 @@ bool V5Host::StartFromTakeover(const TakeoverState& state, int localHouse, const
 		}
 		else
 		{
-			ExitSlot(it->second, "lost connection", true);
+			ExitSlot(it->second, "lost connection", true, true);
 		}
 	}
 
@@ -2686,26 +2696,32 @@ bool V5Host::AdmitDuringTakeoverHold(const TakeoverSlot& t, const std::vector<Ta
 	if (it == g_slots.end() || !it->second.Exited || t.ClosedThrough > g_closedThrough)
 		return false;
 
-	// Its EXIT, still in the open frame, comes out again.
+	// Its EXIT, still in the open frame, comes out again - with the DESTRUCT before it, if it had one.
 	bool removed = false;
-	for (auto f = g_eventFrames.begin(); f != g_eventFrames.end() && !removed; ++f)
+	for (auto f = g_eventFrames.begin(); f != g_eventFrames.end();)
 	{
-		if (f->Frame <= g_closedThrough)
-			continue;
-		for (auto b = f->Blobs.begin(); b != f->Blobs.end(); ++b)
+		if (f->Frame > g_closedThrough)
 		{
-			if (b->first == t.House && b->second == ExitBlob)
+			for (auto b = f->Blobs.begin(); b != f->Blobs.end();)
 			{
-				f->Bytes -= 3 + (int)b->second.size();
-				f->Blobs.erase(b);
-				removed = true;
-				break;
+				if (b->first == t.House && (b->second == ExitBlob || b->second == DestructBlob))
+				{
+					removed |= b->second == ExitBlob;
+					f->Bytes -= 3 + (int)b->second.size();
+					b = f->Blobs.erase(b);
+				}
+				else
+				{
+					++b;
+				}
+			}
+			if (f->Blobs.empty())
+			{
+				f = g_eventFrames.erase(f);
+				continue;
 			}
 		}
-		if (removed && f->Blobs.empty())
-			g_eventFrames.erase(f);
-		if (removed)
-			break;
+		++f;
 	}
 	if (!removed)
 		return false;
