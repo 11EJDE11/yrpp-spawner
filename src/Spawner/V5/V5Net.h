@@ -127,6 +127,7 @@ namespace V5Net
 		uint32_t OwnClosed = 0;
 		int HistoryFrom = -1;
 		int ServerFps = 0;
+		uint32_t ExitedHouses = 0; // houses whose EXIT is in those frames (bit mask)
 	};
 
 	// Takes no more frames, so what it reports stays true; the point it stopped at.
@@ -136,7 +137,11 @@ namespace V5Net
 	// Follows a sequencer that took over: frames are taken again, the orders the old one acknowledged
 	// that are in no closed frame this player has go out again (the new one knows which it has),
 	// and the DOWN numbering, the time echo and the control ids start afresh. Then as Rejoin.
-	void RejoinAfterTakeover(SendFn send);
+	// fresh = false: back to the old sequencer after the takeover was called off, whose control ids
+	// this player has seen.
+	void RejoinAfterTakeover(SendFn send, bool fresh = true);
+	// Houses whose EXIT is in a closed frame this player has taken (bit mask).
+	uint32_t ExitedHouses();
 	// The closed frames this player has kept in (after, through], in order (event-bearing ones only).
 	// False if it doesn't have all of them.
 	bool GetClosedFrames(int after, int through, std::vector<Frame>& out);

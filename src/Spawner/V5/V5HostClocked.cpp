@@ -25,6 +25,7 @@
 #include <Spawner/NetHack.h>
 #include <Spawner/Spawner.h>
 #include <Spawner/FastRetransmit.h>
+#include <Spawner/PacketBundling.h>
 #include <Spawner/GlobalPacketExt.h>
 #include <Ext/Event/Body.h>
 #include <Misc/Telemetry.h>
@@ -199,6 +200,10 @@ namespace
 	// go to this player's client, as far as a takeover under way is concerned.
 	bool TakeoverAllowsHostDatagram(uint32_t term);
 	bool TakeoverAllowsOtherSequencer(uint32_t term);
+	// A sequencer datagram from the host being taken over from: false to drop it.
+	bool TakeoverFromOldHost(int house, uint32_t term, const uint8_t* data, int len);
+	bool TakeoverAcceptsHandoverFrom(int peer);
+	void TakeoverHandoverResumed();
 	void ResetTakeover();
 }
 
@@ -442,8 +447,9 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 	// Only while this player's own game runs: a machine whose game has ended can't sequence.
 	if (V5Host::IsHandoverPart(data, len))
 	{
-		// The players are taking over from that host already, without it.
-		if (TakeoverInProgress())
+		// The players are taking over from that host already, without it - unless it is the successor
+		// this player follows, handing over in its turn.
+		if (TakeoverInProgress() && !TakeoverAcceptsHandoverFrom(peer))
 			return true;
 
 		const uint32_t term = V5Host::HandoverPartTerm(data, len);
@@ -456,7 +462,10 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 		{
 			// Only while this player's own game runs: a machine whose game has ended can't sequence.
 			if (V5::Active && V5Host::ResumeFromHandover(peer, data, len, MyHouse(), HostConfig(), HostSend))
+			{
+				TakeoverHandoverResumed();
 				OnNewHost(MyHouse(), V5Host::Term());
+			}
 			return true;
 		}
 		// Otherwise a part sent again after this sequencer started from it: the sequencer acks it again.
@@ -483,6 +492,12 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 	len -= TermTrailer;
 
 	const int house = HouseOfPeer(peer);
+
+	// The host the players are taking over from, heard again: dropped, or the takeover is called off
+	// and it is followed again.
+	if (!TakeoverFromOldHost(house, term, data, len))
+		return true;
+
 	if (V5Host::IsRunning())
 	{
 		// This machine sequences; another that has taken over from it means it was given up on.
@@ -847,8 +862,8 @@ int V5HostClocked::MaxRttMs()
 
 // ---------------------------------------------------------------- crash takeover
 
-int V5HostClocked::TakeoverSilenceMs = 3000;
-int V5HostClocked::TakeoverSoloSilenceMs = 10000;
+int V5HostClocked::TakeoverSilenceMs = 8000;
+int V5HostClocked::TakeoverSoloSilenceMs = 0;
 
 namespace
 {
@@ -858,33 +873,43 @@ namespace
 	 *  of them knows closed. The successor gets every closed frame it lacks from whoever has it and
 	 *  sequences from T, so nobody ever has to take back a frame it executed.
 	 *
-	 *  Detection: no DOWN for TakeoverSilenceMs, half that once another player says so. With nobody
-	 *  else left to agree with, TakeoverSoloSilenceMs: alone, a player can't tell the host going from
-	 *  its own connection going. A machine that notices stops taking frames (V5Net::TakeoverFreeze),
-	 *  so what it reports stays true, and sends the others a REPORT every 200 ms: the frames it has,
-	 *  its vote, and its commitment. A player that still hears the host answers a REPORT saying so,
-	 *  and nobody takes over while one does: the host is there, the silence is the reporter's.
+	 *  Detection: no DOWN for TakeoverSilenceMs; once another player says so, half that but never under
+	 *  4 s. With nobody else left to agree with only if TakeoverSoloSilenceMs is set (it isn't by
+	 *  default): alone, a player can't tell the host going from its own cable going, and taking over
+	 *  would hand the game to whoever pulled theirs. A machine that notices stops taking frames
+	 *  (V5Net::TakeoverFreeze), so what it reports stays true, and sends the others a REPORT every
+	 *  200 ms: the frames it has, its vote, the players it counts and the hosts it knows have died. A
+	 *  player that still hears the host answers a REPORT saying so, and so does the host itself if a
+	 *  REPORT reaches it, with a DOWN at once; nobody proposes or commits while one of those is recent.
 	 *
 	 *  Election: a vote goes to the best player already proposing; with none, to the game master if it
 	 *  is among those reporting, or else the lowest house reporting. Every machine sees the same reports,
-	 *  so they vote alike. The one voted for proposes once a strict majority of the players left (the
-	 *  electorate: the houses in the sequencer's last status, less the host's) vote for it, and it has
-	 *  heard everyone or waited 1.5 s. A player commits to a proposal and follows that machine from
-	 *  then on (a better proposer that turns up before the first DOWN can still win it over). The
-	 *  proposer takes T as the highest frame any committed player has, fetches the frames it lacks, and
-	 *  starts the sequencer from T (V5Host::StartFromTakeover) with each player's order count: the
-	 *  orders the old host acknowledged but never closed into a frame are sent again and taken once.
-	 *  The old host and any player that didn't take part get an EXIT in frame T+1, and the new
-	 *  sequencer's clock waits until a majority has had a DOWN from it. A player that has had one never
-	 *  changes its mind, so two successors can never both go on.
+	 *  so they vote alike. The electorate is the union of every reporter's: the houses in the
+	 *  sequencer's last status, less the hosts that died. The one voted for proposes once a strict
+	 *  majority of it votes for it and it has heard everyone (or waited 1.5 s, and up to 6 s for a
+	 *  player whose traffic still arrives). A player commits to a proposal and follows that machine (a
+	 *  better proposer can win it over until its first DOWN). The proposer takes T as the highest frame
+	 *  any committed player has, fetches the frames it lacks, and starts the sequencer from T
+	 *  (V5Host::StartFromTakeover) with each player's order count: the orders the old host acknowledged
+	 *  but never closed into a frame are sent again and taken once. The old host, any earlier dead host
+	 *  whose EXIT never reached the stream, and any player that didn't take part get an EXIT in frame
+	 *  T+1. The new sequencer's clock waits until a majority has had a DOWN from it, and a player that
+	 *  has had one never changes its mind, so two successors can't both go on.
 	 *
-	 *  Fencing: the successor's term is well past the old one's, so the old host's datagrams are
-	 *  dropped; the successor sends the houses left out a FENCE every second, and a machine named in
-	 *  one ends its game rather than go on with a game the others have left.
+	 *  Until T+1 closes it can all be undone: nobody has executed past T, and the EXITs are only in the
+	 *  successor's open frame. A DOWN of the old host's that is new (it goes further than this player
+	 *  has, or a run of them), or a word that someone hears it, puts everyone back with it: a player
+	 *  not yet committed simply carries on; a committed one asks the successor, which stops and tells
+	 *  them all (REVERT). A player that turns up late during the hold is let in, its EXIT taken out.
+	 *
+	 *  Fencing: once its clock runs, the successor sends the houses it left out a FENCE every second
+	 *  (none after a takeover by a lone player). A machine named in one ends its game, but only if it
+	 *  really has lost what it follows and the term is exactly the one after its own.
 	 *
 	 *  A second failure: a proposer that goes before it starts stops reporting and the others vote again;
 	 *  one that goes after the players committed is given up after 6 s; one that goes after it started
-	 *  is a new takeover from it. Whatever happens, after 20 s the game ends as it did before.
+	 *  is a new takeover from it, which EXITs the first dead host too. Whatever happens, after 20 s the
+	 *  game ends as it did before.
 	 *
 	 *  Everything runs on the game thread: the stall loop, each frame, the desync panel's loop, and
 	 *  every datagram the engine reads.
@@ -896,6 +921,8 @@ namespace
 	constexpr uint8_t MsgTkFetch = 0x43;    // the proposer -> a player: the closed frames in (after, through]
 	constexpr uint8_t MsgTkFrames = 0x44;   // the answer
 	constexpr uint8_t MsgTkFence = 0x45;    // the successor -> a house left out: the game went on without you
+	constexpr uint8_t MsgTkRevert = 0x46;   // the proposer -> its players: the old host is there, back to it
+	constexpr uint8_t MsgTkRevertAsk = 0x47; // a player -> the proposer: I hear the old host
 
 	constexpr uint8_t TkFlagElecting = 0x01;
 	constexpr uint8_t TkFlagHostAlive = 0x02;
@@ -903,16 +930,21 @@ namespace
 	constexpr uint8_t TkFlagProposing = 0x08;
 
 	constexpr uint32_t TakeoverTermStep = 0x100; // past any term a handover could have offered meanwhile
+	constexpr int TkMinHalvedMs = 4000;      // the silence threshold is never halved below this
+	constexpr int TkFenceSilenceMs = 8000;   // what a FENCE needs when takeovers are off here
 	constexpr DWORD TkReportEveryMs = 200;
 	constexpr DWORD TkResendMs = 150;
 	constexpr DWORD TkAliveMs = 1500;        // a REPORT this recent counts its sender in
 	constexpr DWORD TkHostHeardMs = 1000;    // a DOWN this recent: the host is there
 	constexpr DWORD TkGatherMs = 1500;       // a proposer waits this long for everyone
+	constexpr DWORD TkTrafficAliveMs = 6000; // a player heard from this recently is waited for...
+	constexpr DWORD TkSlowWaitMs = 6000;     // ...until this long after the takeover began
 	constexpr DWORD TkProposeMs = 1000;
 	constexpr DWORD TkFetchTimeoutMs = 1500;
 	constexpr DWORD TkCommitWaitMs = 6000;   // a proposer that doesn't start in this long is given up
 	constexpr DWORD TkGiveUpMs = 20000;
 	constexpr DWORD TkFenceEveryMs = 1000;
+	constexpr DWORD TkRevertForMs = 3000;    // a REVERT goes out again this long
 	constexpr DWORD TkListenGapMs = 1500;    // a game thread away this long hasn't been reading its socket
 	constexpr int TkMaxDatagram = 960;
 	constexpr int TkHeaderSize = 4 + 1 + 4 + 4 + 1; // magic, type, game id, the dead host's term, sender's house
@@ -943,21 +975,37 @@ namespace
 		DWORD FirstDetectedAt = 0; // a second failure during a takeover keeps the first one's
 		DWORD DetectedAt = 0;
 		DWORD LastDownAt = 0;      // the dead host's last DOWN
-		uint32_t Electorate = 0;   // the houses still playing (this one's included), less the dead host's
+		uint32_t Electorate = 0;   // the houses still playing (this one's included), less the dead hosts
+		uint32_t MustExit = 0;     // dead hosts whose EXIT isn't in the stream yet, this one's included
 		V5Net::TakeoverPoint Mine;
 		DWORD LastReportSent = 0;
 		DWORD HostAliveAt = 0;     // a player said it still hears the host
 
+		// As they were before, should the takeover be undone.
+		uint32_t DeadMaskBefore = 0;
+		uint32_t StatusMaskBefore = 0;
+		bool StatusKnownBefore = false;
+
+		// The old host heard again: its DOWNs, to tell a live one from a late one.
+		uint32_t OldDownSeq = 0;
+		int OldDownRun = 0;
+		DWORD OldDownRunFrom = 0;
+		DWORD OldDownAt = 0;
+		DWORD RevertAskedAt = 0;
+
 		// A player: the proposer it follows, and since when.
 		int CommittedTo = -1;
+		int LastCommittedTo = -1;  // kept after giving up on it, should it start after all
 		DWORD CommittedAt = 0;
 		uint32_t Participants = 0;
 		int ClosedThrough = -1;    // T: the proposer's own; a player's guess from the reports
 
 		// The proposer.
+		bool Successor = false;    // this machine's sequencer started from the takeover
 		DWORD ProposedAt = 0;
 		DWORD LastProposeSent = 0;
 		TkCommit Commits[MaxHouses];
+		DWORD LateProposeAt[MaxHouses] = {};
 		int FetchFrom = -1;
 		int FetchedThrough = -1;
 		DWORD FetchProgressAt = 0;
@@ -970,12 +1018,37 @@ namespace
 	DWORD g_replyAt[MaxHouses] = {};
 	DWORD g_fenceReplyAt[MaxHouses] = {};
 
-	// The successor: the houses it left out, told every second.
+	// Hosts this player saw die in a takeover that went on (bit mask), until their EXIT is in the stream.
+	uint32_t g_deadMask = 0;
+
+	// The successor: the houses it left out, told every second once its clock runs.
 	uint32_t g_fenceMask = 0;
 	uint32_t g_fenceTerm = 0;
 	int g_fenceHost = -1;
 	DWORD g_lastFenceSent = 0;
 	bool g_fenced = false;
+
+	// A takeover this machine proposed and called off: its players are told for a while.
+	struct RevertNote
+	{
+		uint32_t DeadTerm = 0;
+		uint32_t NewTerm = 0;
+		uint32_t Players = 0;
+		DWORD Until = 0;
+		DWORD LastSent = 0;
+	};
+	RevertNote g_revert;
+
+	// A takeover called off with no frame taken since: the next one is the same freeze, and its 20 s
+	// count from the first.
+	DWORD g_calledOffFirst = 0;
+	int g_calledOffClosed = -1;
+
+	void NoteCalledOff()
+	{
+		g_calledOffFirst = g_tk.FirstDetectedAt;
+		g_calledOffClosed = std::max({ V5Net::ClosedThrough(), g_tk.Mine.ClosedThrough, g_tk.ClosedThrough });
+	}
 
 	uint32_t g_statusMask = 0;
 	bool g_statusKnown = false;
@@ -997,6 +1070,7 @@ namespace
 	bool Recent(DWORD at, DWORD now, DWORD ms) { return at != 0 && now - at <= ms; }
 	int Quorum() { return Count(g_tk.Electorate) / 2 + 1; }
 	int GameFrame() { return (int)Unsorted::CurrentFrame; }
+	bool Holding() { return g_tk.Successor && V5Host::IsTakeoverHold(); }
 
 	void TkLog(const char* fmt, ...)
 	{
@@ -1066,6 +1140,7 @@ namespace
 		out.U32((uint32_t)p.ClosedThrough);
 		out.U32(p.OwnClosed);
 		out.U32((uint32_t)p.HistoryFrom);
+		out.U32(p.ExitedHouses);
 	}
 
 	V5Net::TakeoverPoint GetPoint(TkIn& in)
@@ -1074,6 +1149,7 @@ namespace
 		p.ClosedThrough = (int)in.U32();
 		p.OwnClosed = in.U32();
 		p.HistoryFrom = (int)in.U32();
+		p.ExitedHouses = in.U32();
 		return p;
 	}
 
@@ -1086,17 +1162,36 @@ namespace
 
 	// ------------------------------------------------ who takes part
 
-	// The houses still playing, as the sequencer last said, that this machine can reach; and itself.
-	uint32_t ComputeElectorate(int deadHouse)
+	// Every human house this machine can reach, and itself.
+	uint32_t ReachableMask()
 	{
 		const int me = MyHouse();
 		uint32_t mask = Bit(me);
 		for (int h = 0; h < MaxHouses && h < HouseClass::Array.Count; ++h)
 		{
-			if (h != me && PeerOfHouse(h) >= 0 && (!g_statusKnown || (g_statusMask & Bit(h))))
+			if (h != me && PeerOfHouse(h) >= 0)
 				mask |= Bit(h);
 		}
-		return mask & ~Bit(deadHouse);
+		return mask;
+	}
+
+	// The houses still playing, as the sequencer last said, that this machine can reach; and itself.
+	uint32_t ComputeElectorate(int deadHouse)
+	{
+		uint32_t mask = ReachableMask();
+		if (g_statusKnown)
+			mask &= g_statusMask | Bit(MyHouse());
+		return mask & ~Bit(deadHouse) & ~g_deadMask;
+	}
+
+	// Engine traffic from that player arrives: it is there, if slow to take part.
+	bool TrafficAlive(int house, DWORD now)
+	{
+		const int peer = PeerOfHouse(house);
+		if (peer < 0)
+			return false;
+		const DWORD last = PacketBundling::LastReceived(peer);
+		return last != 0 && now - last <= TkTrafficAliveMs;
 	}
 
 	bool ReportCounts(int house, DWORD now)
@@ -1112,6 +1207,18 @@ namespace
 		for (int h = 0; h < MaxHouses; ++h)
 		{
 			if (ReportCounts(h, now))
+				mask |= Bit(h);
+		}
+		return mask;
+	}
+
+	// Electorate members not reporting that are still heard: waited for a while.
+	uint32_t SlowMask(DWORD now, uint32_t have)
+	{
+		uint32_t mask = 0;
+		for (int h = 0; h < MaxHouses; ++h)
+		{
+			if ((g_tk.Electorate & Bit(h)) && !(have & Bit(h)) && TrafficAlive(h, now))
 				mask |= Bit(h);
 		}
 		return mask;
@@ -1196,6 +1303,8 @@ namespace
 		out.U8((uint8_t)vote);
 		out.U32(g_tk.NewTerm);
 		PutPoint(out, point);
+		out.U32(g_tk.Electorate);
+		out.U32(g_tk.MustExit);
 		return out;
 	}
 
@@ -1204,7 +1313,8 @@ namespace
 		uint8_t flags = TkFlagElecting;
 		if (g_tk.State == TkState::Committed || g_tk.State == TkState::Following)
 			flags |= TkFlagCommitted;
-		if (g_tk.State == TkState::Proposing || g_tk.State == TkState::Fetching)
+		// The successor in its hold still proposes: a player that turns up late follows it.
+		if (g_tk.State == TkState::Proposing || g_tk.State == TkState::Fetching || Holding())
 			flags |= TkFlagProposing;
 		return Report(g_tk.DeadTerm, g_tk.DeadHouse, flags, MyVote(now), g_tk.Mine);
 	}
@@ -1213,11 +1323,18 @@ namespace
 	{
 		g_tk.LastReportSent = now;
 		const TkOut out = MyReport(now);
+		// The old host too: a REPORT that reaches it shows the way to it is open, and it answers.
 		for (int h = 0; h < MaxHouses; ++h)
 		{
-			if ((g_tk.Electorate & Bit(h)) && h != MyHouse())
+			if (((g_tk.Electorate | Bit(g_tk.DeadHouse)) & Bit(h)) && h != MyHouse())
 				TkSend(h, out);
 		}
+	}
+
+	// "This machine still hears the host" (or is it).
+	void SendHostAlive(int house, uint32_t deadTerm, int deadHouse)
+	{
+		TkSend(house, Report(deadTerm, deadHouse, TkFlagHostAlive, -1, V5Net::TakeoverPoint {}));
 	}
 
 	void SendCommit(int house)
@@ -1225,19 +1342,26 @@ namespace
 		TkOut out(MsgTkCommit, g_tk.DeadTerm);
 		out.U32(g_tk.NewTerm);
 		PutPoint(out, g_tk.Mine);
+		out.U32(g_tk.MustExit);
+		TkSend(house, out);
+	}
+
+	void SendPropose(int house, uint32_t participants)
+	{
+		TkOut out(MsgTkPropose, g_tk.DeadTerm);
+		out.U32(g_tk.NewTerm);
+		out.U32(participants);
+		out.U32(g_tk.MustExit);
 		TkSend(house, out);
 	}
 
 	void SendProposes(DWORD now)
 	{
 		g_tk.LastProposeSent = now;
-		TkOut out(MsgTkPropose, g_tk.DeadTerm);
-		out.U32(g_tk.NewTerm);
-		out.U32(g_tk.Participants);
 		for (int h = 0; h < MaxHouses; ++h)
 		{
 			if ((g_tk.Participants & Bit(h)) && h != MyHouse() && !g_tk.Commits[h].Have)
-				TkSend(h, out);
+				SendPropose(h, g_tk.Participants);
 		}
 	}
 
@@ -1259,9 +1383,15 @@ namespace
 		TkSend(house, out);
 	}
 
+	bool FencesDue()
+	{
+		// Not while the takeover can still be undone, and only for this sequencer's own term.
+		return g_fenceMask && V5Host::IsRunning() && V5Host::Term() == g_fenceTerm && !V5Host::IsTakeoverHold();
+	}
+
 	void SendFences(DWORD now)
 	{
-		if (!g_fenceMask || !V5Host::IsRunning() || V5Host::Term() != g_fenceTerm || now - g_lastFenceSent < TkFenceEveryMs)
+		if (!FencesDue() || now - g_lastFenceSent < TkFenceEveryMs)
 			return;
 		g_lastFenceSent = now;
 		for (int h = 0; h < MaxHouses; ++h)
@@ -1271,15 +1401,134 @@ namespace
 		}
 	}
 
+	void SendRevert(int house, uint32_t deadTerm, uint32_t newTerm)
+	{
+		TkOut out(MsgTkRevert, deadTerm);
+		out.U32(newTerm);
+		TkSend(house, out);
+	}
+
+	void SendReverts(DWORD now)
+	{
+		if (!g_revert.Until || now >= g_revert.Until || now - g_revert.LastSent < TkReportEveryMs)
+			return;
+		g_revert.LastSent = now;
+		for (int h = 0; h < MaxHouses; ++h)
+		{
+			if ((g_revert.Players & Bit(h)) && h != MyHouse())
+				SendRevert(h, g_revert.DeadTerm, g_revert.NewTerm);
+		}
+	}
+
+	// A committed player hears the old host: it asks the proposer to call it off.
+	void AskRevert(DWORD now)
+	{
+		if (g_tk.CommittedTo < 0 || now - g_tk.RevertAskedAt < TkReportEveryMs)
+			return;
+		g_tk.RevertAskedAt = now;
+		TkOut out(MsgTkRevertAsk, g_tk.DeadTerm);
+		out.U32(g_tk.NewTerm);
+		TkSend(g_tk.CommittedTo, out);
+	}
+
 	// ------------------------------------------------ the states
 
+	// Called off after this player followed a proposer (or was it): back to the old host.
+	void RevertSelf(const char* why)
+	{
+		TkLog("undone (%s): back to house %d (term %u)", why, g_tk.DeadHouse, g_tk.DeadTerm);
+		TkNote("v5_takeover_revert", "%s host %d term %u T %d frame %d", why, g_tk.DeadHouse, g_tk.DeadTerm, g_tk.ClosedThrough,
+			GameFrame());
+		g_deadMask = g_tk.DeadMaskBefore;
+		g_statusMask = g_tk.StatusMaskBefore;
+		g_statusKnown = g_tk.StatusKnownBefore;
+		g_hostTerm = g_tk.DeadTerm;
+		V5HostClocked::IsHost = false;
+		V5HostClocked::HostPeer = PeerOfHouse(g_tk.DeadHouse);
+		V5Net::RejoinAfterTakeover(ClientSend, false);
+		NoteCalledOff();
+		g_tk.State = TkState::Idle;
+		g_tk.FirstDetectedAt = 0;
+	}
+
+	// Called off: it takes frames from the old host again.
 	void Abort(const char* why)
 	{
+		// It followed a proposer before choosing again: back to the old host the longer way.
+		if (g_hostTerm != g_tk.DeadTerm)
+		{
+			RevertSelf(why);
+			return;
+		}
 		TkLog("called off (%s)", why);
 		TkNote("v5_takeover_abort", "%s frame %d", why, GameFrame());
 		V5Net::TakeoverThaw();
+		NoteCalledOff();
 		g_tk.State = TkState::Idle;
 		g_tk.FirstDetectedAt = 0;
+	}
+
+	// This machine proposed: its players are told to go back to the old host, for a while.
+	void TellRevert(DWORD now, uint32_t players)
+	{
+		g_revert.DeadTerm = g_tk.DeadTerm;
+		g_revert.NewTerm = g_tk.NewTerm;
+		g_revert.Players = players & ~Bit(MyHouse());
+		g_revert.Until = now + TkRevertForMs;
+		g_revert.LastSent = 0;
+		SendReverts(now);
+	}
+
+	// The proposer, before its sequencer started: the old host is there.
+	void ProposerGoesBack(DWORD now, const char* why)
+	{
+		uint32_t committed = 0;
+		for (int h = 0; h < MaxHouses; ++h)
+			committed |= g_tk.Commits[h].Have ? Bit(h) : 0;
+		TellRevert(now, committed | g_tk.Participants);
+		Abort(why);
+	}
+
+	// The successor, while its clock hasn't started: undoes the takeover. False if it is too late.
+	bool SuccessorGoesBack(DWORD now, const char* why)
+	{
+		if (!V5Host::AbandonTakeoverHold())
+			return false;
+		V5HostClocked::DrainLog();
+		g_fenceMask = 0;
+		TellRevert(now, g_tk.Participants);
+		RevertSelf(why);
+		return true;
+	}
+
+	// Anything that says the old host is there, by the state this machine is in.
+	// True if this machine follows the old host again.
+	bool OldHostIsThere(DWORD now, const char* why)
+	{
+		switch (g_tk.State)
+		{
+		case TkState::Electing:
+			Abort(why);
+			return true;
+
+		case TkState::Proposing:
+		case TkState::Fetching:
+			ProposerGoesBack(now, why);
+			return true;
+
+		case TkState::Committed:
+			AskRevert(now);
+			return false;
+
+		case TkState::Following:
+			if (g_tk.Successor)
+				return SuccessorGoesBack(now, why);
+			AskRevert(now);
+			return false;
+
+		default:
+			return false;
+		}
 	}
 
 	void BeginElection(DWORD now, int downAgeMs)
@@ -1296,11 +1545,21 @@ namespace
 		g_tk.NewTerm = g_hostTerm + TakeoverTermStep;
 		g_tk.DetectedAt = now;
 		g_tk.LastDownAt = now - (DWORD)downAgeMs;
-		g_tk.Electorate = ComputeElectorate(g_tk.DeadHouse);
+		g_tk.DeadMaskBefore = g_deadMask;
+		g_tk.StatusMaskBefore = g_statusMask;
+		g_tk.StatusKnownBefore = g_statusKnown;
 		g_tk.Mine = V5Net::TakeoverFreeze();
+		if (g_calledOffFirst && g_tk.Mine.ClosedThrough <= g_calledOffClosed)
+			g_tk.FirstDetectedAt = g_calledOffFirst;
+		g_calledOffFirst = 0;
+		// The hosts that died earlier and whose EXIT is in the stream now need no other.
+		g_deadMask &= ~g_tk.Mine.ExitedHouses;
+		g_tk.MustExit = (g_deadMask | Bit(g_tk.DeadHouse)) & ~g_tk.Mine.ExitedHouses;
+		g_tk.Electorate = ComputeElectorate(g_tk.DeadHouse);
 
 		TkLog("the host (house %d, term %u) has sent nothing for %d ms; players left %08X (%d needed), this one has frames "
-			"through %d", g_tk.DeadHouse, g_tk.DeadTerm, downAgeMs, g_tk.Electorate, Quorum(), g_tk.Mine.ClosedThrough);
+			"through %d; dead hosts to leave %08X", g_tk.DeadHouse, g_tk.DeadTerm, downAgeMs, g_tk.Electorate, Quorum(),
+			g_tk.Mine.ClosedThrough, g_tk.MustExit);
 		TkNote("v5_takeover_detect", "frame %d host %d term %u silent %d ms closed %d players %08X quorum %d", GameFrame(),
 			g_tk.DeadHouse, g_tk.DeadTerm, downAgeMs, g_tk.Mine.ClosedThrough, g_tk.Electorate, Quorum());
 		SendReports(now);
@@ -1308,26 +1567,34 @@ namespace
 
 	void Detect(DWORD now)
 	{
-		if (V5HostClocked::TakeoverSilenceMs <= 0 || V5HostClocked::IsHost || V5HostClocked::HostPeer < 0
+		const int silence = V5HostClocked::TakeoverSilenceMs;
+		if (silence <= 0 || V5HostClocked::IsHost || V5HostClocked::HostPeer < 0
 			|| V5Host::IsRunning() || g_fenced || V5Net::GetState() != V5Net::State::Running)
 			return;
 
 		// Runs for every datagram: the usual answer first.
 		const auto stats = V5Net::GetStats();
-		if (stats.LastDownAgeMs < V5HostClocked::TakeoverSilenceMs / 2)
+		if (stats.LastDownAgeMs < std::min(silence, TkMinHalvedMs))
 			return;
 
 		const uint32_t electorate = ComputeElectorate(V5HostClocked::CurrentHostHouse());
-		int need = Count(electorate) >= 2 ? V5HostClocked::TakeoverSilenceMs
-			: std::max(V5HostClocked::TakeoverSilenceMs, V5HostClocked::TakeoverSoloSilenceMs);
+		int need = silence;
+		if (Count(electorate) < 2)
+		{
+			// Alone: only if asked for. It could be this player's own connection that has gone, and the
+			// player taking over would win a game the host still plays.
+			if (V5HostClocked::TakeoverSoloSilenceMs <= 0)
+				return;
+			need = std::max(silence, V5HostClocked::TakeoverSoloSilenceMs);
+		}
 
-		// Another player says the host is silent: half as long here.
+		// Another player says the host is silent: half as long here, but not under 4 s.
 		for (int h = 0; h < MaxHouses; ++h)
 		{
 			const auto& r = g_reports[h];
 			if ((electorate & Bit(h)) && r.DeadTerm == g_hostTerm && (r.Flags & TkFlagElecting) && Recent(r.At, now, TkAliveMs))
 			{
-				need /= 2;
+				need = std::max(need / 2, std::min(need, TkMinHalvedMs));
 				break;
 			}
 		}
@@ -1356,6 +1623,7 @@ namespace
 		SendProposes(now);
 	}
 
+	// Stops proposing, with no player committed to it, or with players that will go elsewhere.
 	void Withdraw(DWORD now, const char* why)
 	{
 		TkLog("house %d stops proposing: %s", MyHouse(), why);
@@ -1387,32 +1655,47 @@ namespace
 		if (Count(supporters) < Quorum())
 			return;
 
-		// Everyone has reported and votes for this one, or it has waited long enough for them.
+		// Everyone has reported and votes for this one, or it has waited long enough for them: a player
+		// whose traffic still arrives is slow, not gone, and is waited for longer.
+		const DWORD since = now - g_tk.DetectedAt;
 		const bool heardAll = (alive & g_tk.Electorate) == g_tk.Electorate;
-		if (now - g_tk.DetectedAt < TkGatherMs && (!heardAll || supporters != (alive & g_tk.Electorate)))
+		if (since < TkGatherMs && (!heardAll || supporters != (alive & g_tk.Electorate)))
+			return;
+		if (since < TkSlowWaitMs && SlowMask(now, alive))
 			return;
 
 		Propose(now, supporters);
 	}
 
+	uint32_t BlobsOf(int house, int after, int through, const std::map<int, V5Net::Frame>& frames)
+	{
+		uint32_t n = 0;
+		for (auto& [frame, f] : frames)
+		{
+			if (frame <= after || frame > through)
+				continue;
+			for (auto& blob : f.Blobs)
+				n += blob.House == house ? 1 : 0;
+		}
+		return n;
+	}
+
 	uint32_t NextCmdSeq(int house)
 	{
 		const auto& p = g_tk.Commits[house].Point;
-		uint32_t closed = p.OwnClosed;
-		for (auto& [frame, f] : g_tk.Frames)
-		{
-			if (frame <= p.ClosedThrough || frame > g_tk.ClosedThrough)
-				continue;
-			for (auto& blob : f.Blobs)
-				closed += blob.House == house ? 1 : 0;
-		}
-		return closed + 1;
+		return p.OwnClosed + BlobsOf(house, p.ClosedThrough, g_tk.ClosedThrough, g_tk.Frames) + 1;
 	}
 
 	void StartSuccessor(DWORD now)
 	{
 		const int me = MyHouse();
-		const uint32_t leaving = (g_tk.Electorate | Bit(g_tk.DeadHouse)) & ~g_tk.Participants;
+		uint32_t exited = 0;
+		for (int h = 0; h < MaxHouses; ++h)
+		{
+			if (g_tk.Participants & Bit(h))
+				exited |= g_tk.Commits[h].Point.ExitedHouses;
+		}
+		const uint32_t leaving = (g_tk.Electorate | g_tk.MustExit | Bit(g_tk.DeadHouse)) & ~g_tk.Participants;
 
 		V5Host::TakeoverState state;
 		state.Term = g_tk.NewTerm;
@@ -1428,6 +1711,7 @@ namespace
 			slot.House = h;
 			slot.Name = HouseName(h);
 			slot.Staying = (g_tk.Participants & Bit(h)) != 0;
+			slot.AlreadyExited = !slot.Staying && (exited & Bit(h)) != 0;
 			if (slot.Staying)
 			{
 				slot.ClosedThrough = g_tk.Commits[h].Point.ClosedThrough;
@@ -1466,10 +1750,16 @@ namespace
 		V5Net::RejoinAfterTakeover(LocalClientSend);
 		g_tk.State = TkState::Following;
 		g_tk.CommittedTo = me;
+		g_tk.Successor = true;
 
+		// Should this one go too, these hosts still leave the game.
+		g_deadMask = (g_deadMask | g_tk.MustExit | Bit(g_tk.DeadHouse)) & ~exited;
 		g_statusMask = (g_statusKnown ? g_statusMask : ~0u) & ~leaving;
 		g_statusKnown = true;
-		g_fenceMask |= leaving;
+
+		// Those left out are told once the clock runs - not after a takeover by a lone player, which
+		// may be that player's connection that went, not the host.
+		g_fenceMask = Count(g_tk.Electorate) >= 2 ? leaving & ~exited : 0;
 		g_fenceTerm = g_tk.NewTerm;
 		g_fenceHost = me;
 		g_lastFenceSent = 0;
@@ -1567,11 +1857,6 @@ namespace
 			Withdraw(now, "a better-placed player proposes too");
 			return;
 		}
-		if (Vetoed(now) && committed == Bit(me))
-		{
-			Withdraw(now, "a player still hears the host");
-			return;
-		}
 
 		// Players that turn up and vote for this one join.
 		const uint32_t alive = AliveMask(now);
@@ -1590,27 +1875,23 @@ namespace
 			SendProposes(now);
 
 		const DWORD since = now - g_tk.ProposedAt;
+		// Players still heard, if not yet taking part, are waited for until a while into the takeover.
+		const bool slow = now - g_tk.DetectedAt < TkSlowWaitMs && SlowMask(now, g_tk.Participants) != 0;
 		committed &= g_tk.Participants | Bit(me);
 		const bool all = (committed & g_tk.Participants) == g_tk.Participants;
 		const bool everyone = (g_tk.Participants & g_tk.Electorate) == g_tk.Electorate;
-		if (all && (everyone || since >= TkProposeMs))
+		if (all && (everyone || (since >= TkProposeMs && !slow)))
 			Finalize(now, committed);
-		else if (since >= 2 * TkProposeMs && Count(committed) >= Quorum())
+		else if (since >= 2 * TkProposeMs && !slow && Count(committed) >= Quorum())
 			Finalize(now, committed);
-		else if (since >= 4 * TkProposeMs)
-			Withdraw(now, "too few players committed");
+		else if (since >= 4 * TkProposeMs && !slow)
+			Withdraw(now, "too few players committed"); // those committed give up on it in 6 s
 	}
 
 	void TickFetching(DWORD now)
 	{
 		if (now - g_tk.LastReportSent >= TkReportEveryMs)
 			SendReports(now);
-
-		if (const int better = BestProposer(now); better >= 0 && Better(better, MyHouse()))
-		{
-			Withdraw(now, "a better-placed player proposes too");
-			return;
-		}
 
 		if (g_tk.FetchFrom < 0 || now - g_tk.FetchProgressAt >= TkFetchTimeoutMs)
 		{
@@ -1643,7 +1924,7 @@ namespace
 			SendFetch(now);
 	}
 
-	void Commit(DWORD now, int house, uint32_t participants)
+	void Commit(DWORD now, int house, uint32_t participants, uint32_t mustExit)
 	{
 		const int peer = PeerOfHouse(house);
 		if (peer < 0)
@@ -1652,8 +1933,10 @@ namespace
 		const bool switching = g_tk.State == TkState::Committed && g_tk.CommittedTo != house;
 		g_tk.State = TkState::Committed;
 		g_tk.CommittedTo = house;
+		g_tk.LastCommittedTo = house;
 		g_tk.CommittedAt = now;
 		g_tk.Participants = participants;
+		g_tk.MustExit |= mustExit;
 		int t = g_tk.Mine.ClosedThrough;
 		for (int h = 0; h < MaxHouses; ++h)
 		{
@@ -1693,7 +1976,9 @@ namespace
 	{
 		g_tk.State = TkState::Following;
 		g_tk.CommittedTo = house;
-		// Should this successor go too, the old host isn't one of the players left.
+		g_tk.LastCommittedTo = house;
+		// Should this successor go too, the old host isn't one of the players left, and leaves the game.
+		g_deadMask |= g_tk.MustExit | Bit(g_tk.DeadHouse);
 		g_statusMask = (g_statusKnown ? g_statusMask : ~0u) & ~Bit(g_tk.DeadHouse);
 		g_statusKnown = true;
 		TkLog("house %d sequences (term %u); this player follows it", house, g_hostTerm);
@@ -1701,8 +1986,14 @@ namespace
 
 	void TickFollowing(DWORD now)
 	{
-		// Frames close past T: the game goes on. Stopped for the desync panels, it goes on once they decide.
-		if (V5Net::ClosedThrough() <= g_tk.ClosedThrough && !g_pause.Paused)
+		// Reports go on while it can still be undone: the old host answers them if it is there.
+		if (now - g_tk.LastReportSent >= TkReportEveryMs)
+			SendReports(now);
+
+		// Frames close past T: the game goes on. The successor knows once its clock may start (stopped
+		// for the desync panels, it goes on once they decide).
+		const bool done = g_tk.Successor ? !Holding() : V5Net::ClosedThrough() > g_tk.ClosedThrough;
+		if (!done)
 			return;
 
 		TkLog("the game goes on from frame %d with house %d sequencing, %lu ms after the host's last DOWN", g_tk.ClosedThrough + 1,
@@ -1713,15 +2004,63 @@ namespace
 		g_tk.FirstDetectedAt = 0;
 	}
 
+	// The successor in its hold: a player left out for being late, that has its frames through no later
+	// than T and within this machine's history, stays after all.
+	void AdmitLate(int house, const V5Net::TakeoverPoint& point)
+	{
+		const int t = g_tk.ClosedThrough;
+		if (point.ClosedThrough > t || V5Net::ClosedThrough() < t)
+			return;
+
+		std::vector<V5Net::Frame> frames;
+		if (!V5Net::GetClosedFrames(point.ClosedThrough, t, frames))
+		{
+			TkLog("house %d turned up with frames through %d, too far behind to stay", house, point.ClosedThrough);
+			return;
+		}
+
+		std::map<int, V5Net::Frame> byFrame;
+		std::vector<V5Host::TakeoverFrame> missing;
+		for (auto& f : frames)
+		{
+			V5Host::TakeoverFrame out;
+			out.Frame = f.Number;
+			for (auto& blob : f.Blobs)
+				out.Blobs.emplace_back(blob.House, blob.Data);
+			missing.push_back(std::move(out));
+			byFrame[f.Number] = std::move(f);
+		}
+
+		V5Host::TakeoverSlot slot;
+		slot.House = house;
+		slot.Name = HouseName(house);
+		slot.Staying = true;
+		slot.ClosedThrough = point.ClosedThrough;
+		slot.NextCmdSeq = point.OwnClosed + BlobsOf(house, point.ClosedThrough, t, byFrame) + 1;
+		if (!V5Host::AdmitDuringTakeoverHold(slot, missing))
+			return;
+
+		g_tk.Participants |= Bit(house);
+		g_tk.Commits[house].Have = true;
+		g_tk.Commits[house].Point = point;
+		g_fenceMask &= ~Bit(house);
+		g_statusMask |= Bit(house);
+		V5HostClocked::DrainLog();
+		TkLog("house %d turned up late (frames through %d) and stays", house, point.ClosedThrough);
+		TkNote("v5_takeover_late", "house %d closed %d T %d frame %d", house, point.ClosedThrough, t, GameFrame());
+	}
+
 	// ------------------------------------------------ messages in
 
-	void OnReport(int from, uint32_t deadTerm, TkIn& in, DWORD now)
+	void OnReport(int peer, int from, uint32_t deadTerm, TkIn& in, DWORD now)
 	{
-		in.U8(); // the dead host's house
+		const int deadHouse = in.U8();
 		const uint8_t flags = in.U8();
 		const uint8_t vote = in.U8();
 		in.U32(); // its successor's term
 		const auto point = GetPoint(in);
+		const uint32_t electorate = in.U32();
+		const uint32_t mustExit = in.U32();
 		if (!in.Ok)
 			return;
 
@@ -1732,12 +2071,35 @@ namespace
 		r.Vote = vote == 0xFF ? -1 : vote;
 		r.Point = point;
 
-		const bool electing = g_tk.State != TkState::Idle && g_tk.State != TkState::Following;
-		if (electing && deadTerm == g_tk.DeadTerm && (flags & TkFlagHostAlive))
+		// This machine is the host it thinks has gone: the REPORT got here, so the way back is open. The
+		// host says it is here, with a DOWN at once.
+		if ((flags & TkFlagElecting) && V5Host::IsRunning() && !V5Host::IsHandingOver() && deadTerm == V5Host::Term()
+			&& deadHouse == MyHouse() && now - g_replyAt[from] >= TkReportEveryMs)
+		{
+			if (!g_replyAt[from] || now - g_replyAt[from] > 5000)
+				TkLog("house %d thinks this machine has gone; it is told otherwise", from);
+			g_replyAt[from] = now;
+			SendHostAlive(from, deadTerm, deadHouse);
+			V5Host::SendDownNow(peer);
+			return;
+		}
+
+		const bool inRound = g_tk.State != TkState::Idle && deadTerm == g_tk.DeadTerm;
+		if (inRound && (flags & TkFlagElecting))
+		{
+			// Everyone counts the same players: the union of what each says.
+			g_tk.MustExit |= mustExit;
+			g_tk.Electorate = (g_tk.Electorate | (electorate & ReachableMask())) & ~g_tk.MustExit;
+		}
+
+		if (inRound && (flags & TkFlagHostAlive))
 		{
 			if (!Recent(g_tk.HostAliveAt, now, TkAliveMs))
 				TkLog("house %d still hears the host", from);
 			g_tk.HostAliveAt = now;
+			// Past the vote, it is undone while it still can be.
+			if (g_tk.State != TkState::Electing && OldHostIsThere(now, "a player still hears the host"))
+				return;
 		}
 
 		if (g_tk.State == TkState::Proposing && (g_tk.Participants & Bit(from)) && (flags & TkFlagCommitted) && r.Vote != MyHouse())
@@ -1750,14 +2112,23 @@ namespace
 			return;
 
 		// It thinks the host this machine still hears well has gone: tell it.
-		if (!electing && deadTerm == g_hostTerm && HearsHost() && now - g_replyAt[from] >= TkReportEveryMs)
+		if ((g_tk.State == TkState::Idle || g_tk.State == TkState::Following) && deadTerm == g_hostTerm && HearsHost()
+			&& now - g_replyAt[from] >= TkReportEveryMs)
 		{
 			g_replyAt[from] = now;
-			TkSend(from, Report(deadTerm, V5HostClocked::CurrentHostHouse(), TkFlagHostAlive, -1, V5Net::TakeoverPoint {}));
+			SendHostAlive(from, deadTerm, V5HostClocked::CurrentHostHouse());
+		}
+
+		// The successor in its hold: one that turns up late and votes for it is asked in.
+		if (Holding() && deadTerm == g_tk.DeadTerm && !(g_tk.Participants & Bit(from)) && !(g_tk.MustExit & Bit(from))
+			&& (ReachableMask() & Bit(from)) && r.Vote == MyHouse() && now - g_tk.LateProposeAt[from] >= TkResendMs)
+		{
+			g_tk.LateProposeAt[from] = now;
+			SendPropose(from, g_tk.Participants | Bit(from));
 		}
 
 		// One left out of a takeover this machine sequences: the game has gone on without it.
-		if (V5Host::IsRunning() && (g_fenceMask & Bit(from)) && deadTerm < V5Host::Term() && now - g_fenceReplyAt[from] >= 500)
+		if (FencesDue() && (g_fenceMask & Bit(from)) && deadTerm < V5Host::Term() && now - g_fenceReplyAt[from] >= 500)
 		{
 			g_fenceReplyAt[from] = now;
 			SendFence(from);
@@ -1768,6 +2139,7 @@ namespace
 	{
 		const uint32_t newTerm = in.U32();
 		const uint32_t participants = in.U32();
+		const uint32_t mustExit = in.U32();
 		if (!in.Ok)
 			return;
 
@@ -1777,7 +2149,7 @@ namespace
 			if (deadTerm == g_hostTerm && HearsHost() && now - g_replyAt[from] >= TkReportEveryMs)
 			{
 				g_replyAt[from] = now;
-				TkSend(from, Report(deadTerm, V5HostClocked::CurrentHostHouse(), TkFlagHostAlive, -1, V5Net::TakeoverPoint {}));
+				SendHostAlive(from, deadTerm, V5HostClocked::CurrentHostHouse());
 			}
 			return;
 
@@ -1799,12 +2171,13 @@ namespace
 			if (from == g_tk.CommittedTo)
 			{
 				g_tk.Participants = participants;
+				g_tk.MustExit |= mustExit;
 				SendCommit(from);
 			}
 			else if (from == MyVote(now) && (participants & Bit(MyHouse())) && Count(participants) >= Quorum())
 			{
 				// A better proposer, and no DOWN from the one followed yet.
-				Commit(now, from, participants);
+				Commit(now, from, participants, mustExit);
 			}
 			else
 			{
@@ -1820,7 +2193,7 @@ namespace
 				TkSend(from, MyReport(now));
 				return;
 			}
-			Commit(now, from, participants);
+			Commit(now, from, participants, mustExit);
 			return;
 
 		default:
@@ -1833,8 +2206,17 @@ namespace
 	{
 		const uint32_t newTerm = in.U32();
 		const auto point = GetPoint(in);
-		if (!in.Ok || g_tk.State != TkState::Proposing || deadTerm != g_tk.DeadTerm || newTerm != g_tk.NewTerm
-			|| !(g_tk.Electorate & Bit(from)))
+		const uint32_t mustExit = in.U32();
+		if (!in.Ok || deadTerm != g_tk.DeadTerm || newTerm != g_tk.NewTerm || !(ReachableMask() & Bit(from)))
+			return;
+
+		if (Holding())
+		{
+			if (!(g_tk.Participants & Bit(from)))
+				AdmitLate(from, point);
+			return;
+		}
+		if (g_tk.State != TkState::Proposing)
 			return;
 
 		if (!g_tk.Commits[from].Have)
@@ -1842,6 +2224,7 @@ namespace
 		g_tk.Commits[from].Have = true;
 		g_tk.Commits[from].Point = point;
 		g_tk.Participants |= Bit(from);
+		g_tk.MustExit |= mustExit;
 	}
 
 	void OnFetch(int peer, uint32_t deadTerm, TkIn& in)
@@ -1942,9 +2325,23 @@ namespace
 		if (!in.Ok || !(mask & Bit(MyHouse())) || g_fenced)
 			return;
 
-		const uint32_t current = V5Host::IsRunning() ? V5Host::Term() : g_hostTerm;
-		if (newTerm <= current)
-			return;
+		// Only from the takeover of what this machine follows, and only if it really has lost it: anyone
+		// could send one.
+		const int threshold = V5HostClocked::TakeoverSilenceMs > 0 ? V5HostClocked::TakeoverSilenceMs : TkFenceSilenceMs;
+		uint32_t current;
+		if (V5Host::IsRunning())
+		{
+			current = V5Host::Term();
+			if (newTerm != current + TakeoverTermStep || !V5Host::MostPlayersSilent(threshold))
+				return;
+		}
+		else
+		{
+			current = g_hostTerm;
+			const auto stats = V5Net::GetStats();
+			if (newTerm != current + TakeoverTermStep || (stats.LastDownAgeMs >= 0 && stats.LastDownAgeMs < threshold))
+				return;
+		}
 
 		g_fenced = true;
 		TkLog("house %d took over (term %u, after %u) and this player's house has left the game", host, newTerm, current);
@@ -1954,9 +2351,48 @@ namespace
 		V5HostClocked::DrainLog();
 	}
 
+	void OnRevert(int from, uint32_t deadTerm, TkIn& in)
+	{
+		const uint32_t newTerm = in.U32();
+		if (!in.Ok || deadTerm != g_tk.DeadTerm || newTerm != g_tk.NewTerm || g_tk.Successor)
+			return;
+
+		const bool following = (g_tk.State == TkState::Committed || g_tk.State == TkState::Following) && from == g_tk.CommittedTo;
+		const bool gaveUpOnIt = g_tk.State == TkState::Electing && g_hostTerm == g_tk.NewTerm && from == g_tk.LastCommittedTo;
+		if (following || gaveUpOnIt)
+			RevertSelf("the successor called it off");
+	}
+
+	void OnRevertAsk(int from, uint32_t deadTerm, TkIn& in, DWORD now)
+	{
+		const uint32_t newTerm = in.U32();
+		if (!in.Ok)
+			return;
+
+		if (deadTerm == g_tk.DeadTerm && newTerm == g_tk.NewTerm)
+		{
+			if (g_tk.State == TkState::Proposing || g_tk.State == TkState::Fetching)
+			{
+				TkLog("house %d hears the old host", from);
+				ProposerGoesBack(now, "a player hears the old host");
+				return;
+			}
+			if (Holding())
+			{
+				TkLog("house %d hears the old host", from);
+				SuccessorGoesBack(now, "a player hears the old host");
+				return;
+			}
+		}
+
+		// Called off already: it missed the word.
+		if (deadTerm == g_revert.DeadTerm && newTerm == g_revert.NewTerm)
+			SendRevert(from, deadTerm, newTerm);
+	}
+
 	bool IsTakeoverMessage(const uint8_t* data, int len)
 	{
-		return len >= TkHeaderSize && data[4] >= MsgTkReport && data[4] <= MsgTkFence;
+		return len >= TkHeaderSize && data[4] >= MsgTkReport && data[4] <= MsgTkRevertAsk;
 	}
 
 	void TakeoverReceive(int peer, const uint8_t* data, int len)
@@ -1977,14 +2413,61 @@ namespace
 		const DWORD now = GetTickCount();
 		switch (type)
 		{
-		case MsgTkReport: OnReport(from, deadTerm, in, now); break;
+		case MsgTkReport: OnReport(peer, from, deadTerm, in, now); break;
 		case MsgTkPropose: OnPropose(from, deadTerm, in, now); break;
 		case MsgTkCommit: OnCommit(from, deadTerm, in); break;
 		case MsgTkFetch: OnFetch(peer, deadTerm, in); break;
 		case MsgTkFrames: OnFrames(from, deadTerm, in, now); break;
 		case MsgTkFence: OnFence(in); break;
+		case MsgTkRevert: OnRevert(from, deadTerm, in); break;
+		case MsgTkRevertAsk: OnRevertAsk(from, deadTerm, in, now); break;
 		default: break;
 		}
+	}
+
+	bool TakeoverFromOldHost(int house, uint32_t term, const uint8_t* data, int len)
+	{
+		if (g_tk.State == TkState::Idle || house < 0 || house != g_tk.DeadHouse || term != g_tk.DeadTerm)
+			return true;
+
+		// Only its DOWNs say it is there; anything else of its is dropped meanwhile.
+		constexpr uint8_t MsgDown = 0x82;
+		if (len < 21 || data[4] != MsgDown)
+			return false;
+
+		uint32_t seq;
+		int closed;
+		std::memcpy(&seq, data + 9, 4);
+		std::memcpy(&closed, data + 17, 4);
+
+		const DWORD now = GetTickCount();
+		if (seq > g_tk.OldDownSeq)
+		{
+			if (!g_tk.OldDownAt || now - g_tk.OldDownAt > 1000)
+			{
+				g_tk.OldDownRun = 1;
+				g_tk.OldDownRunFrom = now;
+			}
+			else
+			{
+				++g_tk.OldDownRun;
+			}
+			g_tk.OldDownSeq = seq;
+			g_tk.OldDownAt = now;
+		}
+
+		// A late DOWN, stuck somewhere on the way, is no sign of life: one that goes further than this
+		// player has, or a run of new ones, is.
+		int have = std::max(V5Net::ClosedThrough(), g_tk.Mine.ClosedThrough);
+		if (g_tk.State != TkState::Electing)
+			have = std::max(have, g_tk.ClosedThrough);
+		const bool further = closed > have;
+		const bool live = g_tk.OldDownRun >= 5 && now - g_tk.OldDownRunFrom >= 250;
+		if (!further && !live)
+			return false;
+
+		TkLog("house %d, the old host, is there after all (frames through %d, this player has %d)", house, closed, have);
+		return OldHostIsThere(now, "heard the host again");
 	}
 
 	bool TakeoverAllowsHostDatagram(uint32_t term)
@@ -1992,19 +2475,15 @@ namespace
 		switch (g_tk.State)
 		{
 		case TkState::Electing:
-			// The host this player hadn't given up on yet, heard again: there is nothing to take over.
+			// Not the old host's (TakeoverFromOldHost has those): the proposer this player followed before
+			// choosing again has started after all.
 			if (term < g_tk.NewTerm)
-			{
-				Abort("heard the host again");
-				return true;
-			}
-			// The proposer this player followed before choosing again has started after all.
+				return false;
 			Lock(HouseOfPeer(V5HostClocked::HostPeer));
 			return true;
 
 		case TkState::Proposing:
 		case TkState::Fetching:
-			// Players follow this machine now; the old host can't have them back.
 			return false;
 
 		case TkState::Committed:
@@ -2026,7 +2505,9 @@ namespace
 			// A later sequencer than any this player is choosing between: the host handed over after all,
 			// or the others have already taken over. It's followed instead.
 			TkLog("a sequencer with term %u turned up", term);
-			Abort("another player sequences with a later term");
+			V5Net::TakeoverThaw();
+			g_tk.State = TkState::Idle;
+			g_tk.FirstDetectedAt = 0;
 			return true;
 
 		case TkState::Proposing:
@@ -2038,6 +2519,20 @@ namespace
 		}
 	}
 
+	bool TakeoverAcceptsHandoverFrom(int peer)
+	{
+		return g_tk.State == TkState::Following && !g_tk.Successor && HouseOfPeer(peer) == g_tk.CommittedTo;
+	}
+
+	void TakeoverHandoverResumed()
+	{
+		if (g_tk.State == TkState::Idle)
+			return;
+		TkLog("the successor handed the sequencer to this machine");
+		g_tk.State = TkState::Idle;
+		g_tk.FirstDetectedAt = 0;
+	}
+
 	void ResetTakeover()
 	{
 		g_tk = Takeover {};
@@ -2045,11 +2540,15 @@ namespace
 			r = {};
 		std::fill(std::begin(g_replyAt), std::end(g_replyAt), 0);
 		std::fill(std::begin(g_fenceReplyAt), std::end(g_fenceReplyAt), 0);
+		g_deadMask = 0;
 		g_fenceMask = 0;
 		g_fenceTerm = 0;
 		g_fenceHost = -1;
 		g_lastFenceSent = 0;
 		g_fenced = false;
+		g_revert = {};
+		g_calledOffFirst = 0;
+		g_calledOffClosed = -1;
 		g_statusMask = 0;
 		g_statusKnown = false;
 		g_lastTkTick = 0;
@@ -2075,6 +2574,7 @@ void V5HostClocked::TakeoverTick()
 	g_lastTkTick = now;
 
 	SendFences(now);
+	SendReverts(now);
 
 	switch (g_tk.State)
 	{
@@ -2099,6 +2599,9 @@ bool V5HostClocked::TakeoverInProgress()
 
 bool V5HostClocked::TakeoverExpired()
 {
+	// Following a successor whose clock is stopped for the desync panels: that takes as long as they do.
+	if (g_tk.State == TkState::Following && g_pause.Paused)
+		return false;
 	return TakeoverInProgress() && g_tk.FirstDetectedAt && GetTickCount() - g_tk.FirstDetectedAt >= TkGiveUpMs;
 }
 

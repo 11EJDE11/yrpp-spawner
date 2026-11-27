@@ -121,6 +121,7 @@ namespace V5Host
 		int House = -1;
 		std::string Name;
 		bool Staying = false;      // took part; the others leave the game at T+1
+		bool AlreadyExited = false; // leaving, and its EXIT is in the stream already: none is added
 		int ClosedThrough = -1;    // the last closed frame its client has
 		uint32_t NextCmdSeq = 1;   // its first order no closed frame holds
 	};
@@ -148,6 +149,18 @@ namespace V5Host
 	};
 
 	bool StartFromTakeover(const TakeoverState& state, int localHouse, const Config& config, SendFn send);
+	// Its clock hasn't started yet: frame T+1 hasn't closed, so the takeover can still be undone.
+	bool IsTakeoverHold();
+	// Undoes it: stops this sequencer if, and only if, its clock hasn't started. True if it stopped.
+	bool AbandonTakeoverHold();
+	// A player that left the game at T+1 turned up during the hold with frames through closedThrough
+	// (no later than T): it stays after all. frames: the closed frames after closedThrough it lacks.
+	bool AdmitDuringTakeoverHold(const TakeoverSlot& slot, const std::vector<TakeoverFrame>& frames);
+
+	// A DOWN to that peer now (it has asked whether this sequencer is still there).
+	void SendDownNow(int peer);
+	// Most of the other players still in the game haven't been heard from for ms or more.
+	bool MostPlayersSilent(int ms);
 
 	// Which house plays on each of the game's connections (peer index -> house), from the game thread
 	// once the houses exist. A HELLO is accepted only for the house of the connection it came on.

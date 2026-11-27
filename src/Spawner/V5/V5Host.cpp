@@ -862,7 +862,8 @@ namespace
 		{
 			// A player removed while it couldn't be heard is heard again: it is told, so that it
 			// leaves instead of waiting for frames that won't come.
-			if (peer != V5Host::LocalPeer && now - pSlot->RemovedToldAt >= std::chrono::seconds(1))
+			// Not in a takeover's hold: a player left out for being late may still be let in.
+			if (peer != V5Host::LocalPeer && !g_takeoverHold && now - pSlot->RemovedToldAt >= std::chrono::seconds(1))
 			{
 				pSlot->RemovedToldAt = now;
 				SendError(peer, 9, ("Removed from the game: " + pSlot->ExitReason).c_str());
@@ -917,6 +918,14 @@ namespace
 		// Commands: every unacknowledged blob, oldest first.
 		const uint32_t firstSeq = r.U32();
 		const uint8_t count = r.U8();
+		// The client's oldest order it hasn't had acknowledged is past the next this sequencer expects:
+		// the ones between were acknowledged by a sequencer before it, and the client doesn't have them
+		// any more. Waiting for them would take nothing from it ever again.
+		if (r.ok && firstSeq > slot.NextCmdSeq)
+		{
+			LogF("House %d's orders go on from #%u, not #%u: the ones between were taken before", slot.House, firstSeq, slot.NextCmdSeq);
+			slot.NextCmdSeq = firstSeq;
+		}
 		for (int i = 0; i < count && r.ok; ++i)
 		{
 			const uint16_t len = r.U16();
@@ -930,7 +939,9 @@ namespace
 
 			++slot.NextCmdSeq;
 
-			// More than a frame can hold would hold up every frame after it; clients send at most 500.
+			// More than a frame can hold would hold up every frame after it. The clients never send one
+			// (V5Net::QueueCommand drops them before they are numbered): one here is counted as taken but is
+			// in no frame, which a crash takeover's order count would then be one out on.
 			if (len > FrameByteLimit())
 			{
 				LogF("Dropped a %u-byte command blob from house %d: too big for a frame", len, slot.House);
@@ -1952,6 +1963,9 @@ namespace
 
 			{
 				std::lock_guard<std::mutex> lock(g_lock);
+				// Stopped while waiting for the lock (AbandonTakeoverHold): not one more frame.
+				if (!g_running.load())
+					break;
 				const auto now = Clock::now();
 
 				for (auto& [peer, data] : inbound)
@@ -2361,8 +2375,17 @@ bool V5Host::StartFromTakeover(const TakeoverState& state, int localHouse, const
 	for (auto& t : state.Slots)
 	{
 		auto it = g_slots.find(t.House);
-		if (!t.Staying && it != g_slots.end())
+		if (t.Staying || it == g_slots.end())
+			continue;
+		if (t.AlreadyExited)
+		{
+			it->second.Exited = true;
+			it->second.ExitReason = "left the game";
+		}
+		else
+		{
 			ExitSlot(it->second, "lost connection", true);
+		}
 	}
 
 	if (state.Paused)
@@ -2536,6 +2559,119 @@ bool V5Host::ResolveDesyncLoad()
 	g_pauseLoadChosen = true;
 	LogF("DESYNC decided: everyone goes back to a save; the clock stays stopped until this sequencer stops");
 	return true;
+}
+
+bool V5Host::IsTakeoverHold()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	return g_running.load() && g_takeoverHold;
+}
+
+bool V5Host::AbandonTakeoverHold()
+{
+	{
+		std::lock_guard<std::mutex> lock(g_lock);
+		if (!g_running.load() || !g_takeoverHold)
+			return false;
+		// Under the lock, so the clock can't start in between: the tick loop stops at its next pass.
+		LogF("TAKEOVER called off (term %u): nothing was closed after frame %d", g_term.load(), g_closedThrough);
+		g_running = false;
+	}
+	if (g_thread.joinable())
+		g_thread.join();
+	return true;
+}
+
+bool V5Host::AdmitDuringTakeoverHold(const TakeoverSlot& t, const std::vector<TakeoverFrame>& frames)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (!g_running.load() || !g_takeoverHold || g_state != GameState::Running)
+		return false;
+
+	auto it = g_slots.find(t.House);
+	if (it == g_slots.end() || !it->second.Exited || t.ClosedThrough > g_closedThrough)
+		return false;
+
+	// Its EXIT, still in the open frame, comes out again.
+	bool removed = false;
+	for (auto f = g_eventFrames.begin(); f != g_eventFrames.end() && !removed; ++f)
+	{
+		if (f->Frame <= g_closedThrough)
+			continue;
+		for (auto b = f->Blobs.begin(); b != f->Blobs.end(); ++b)
+		{
+			if (b->first == t.House && b->second == ExitBlob)
+			{
+				f->Bytes -= 3 + (int)b->second.size();
+				f->Blobs.erase(b);
+				removed = true;
+				break;
+			}
+		}
+		if (removed && f->Blobs.empty())
+			g_eventFrames.erase(f);
+		if (removed)
+			break;
+	}
+	if (!removed)
+		return false;
+
+	// The closed frames it lacks that this sequencer had no player needing.
+	for (auto& f : frames)
+	{
+		if (f.Frame <= t.ClosedThrough || f.Frame > g_closedThrough)
+			continue;
+		auto at = std::lower_bound(g_eventFrames.begin(), g_eventFrames.end(), f.Frame,
+			[](const EventFrame& e, int frame) { return e.Frame < frame; });
+		if (at != g_eventFrames.end() && at->Frame == f.Frame)
+			continue;
+		EventFrame frame { f.Frame, {}, 0 };
+		for (auto& [house, blob] : f.Blobs)
+		{
+			frame.Bytes += 3 + (int)blob.size();
+			frame.Blobs.emplace_back(house, blob);
+		}
+		g_eventFrames.insert(at, std::move(frame));
+	}
+
+	Slot& s = it->second;
+	s.Exited = false;
+	s.ExitReason.clear();
+	s.Joined = true;
+	s.Ready = true;
+	s.LastHeard = Clock::now();
+	s.NextCmdSeq = t.NextCmdSeq;
+	s.RecvWatermark = t.ClosedThrough;
+	s.UnstableNotified = false;
+	s.DisconnectNotified = false;
+	s.EchoSeen = false;
+	LogF("TAKEOVER: house %d joins late (frames through %d, next order #%u)", t.House, t.ClosedThrough, t.NextCmdSeq);
+	AddNotice(s.Name + " is back");
+	return true;
+}
+
+void V5Host::SendDownNow(int peer)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (!g_running.load() || g_state != GameState::Running || g_frozen)
+		return;
+	if (Slot* pSlot = SlotOfPeer(peer); pSlot && pSlot->Active())
+		SendDown(*pSlot);
+}
+
+bool V5Host::MostPlayersSilent(int ms)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	const auto now = Clock::now();
+	int active = 0, silent = 0;
+	for (auto& [house, s] : g_slots)
+	{
+		if (s.Peer == V5Host::LocalPeer || !s.Active())
+			continue;
+		++active;
+		silent += now - s.LastHeard >= Ms(ms) ? 1 : 0;
+	}
+	return active > 0 && silent * 2 > active;
 }
 
 bool V5Host::IsDesyncPaused()

@@ -176,6 +176,12 @@ namespace
 	int g_historyFrom = -1;
 	// This player's own orders in the closed frames taken.
 	uint32_t g_ownClosed = 0;
+	// Houses whose EXIT is in a closed frame taken (bit mask).
+	uint32_t g_exitsSeen = 0;
+	constexpr uint8_t ExitEventType = 0x13; // the engine's EXIT, packed alone: V5Host's ExitBlob
+	// The most command bytes a host-clocked frame can hold (V5Host's FrameByteLimit: its datagram less
+	// the term trailer and the room it keeps for the control block).
+	constexpr int HostClockedFrameBytes = 1000 - 6 - 360;
 	// Orders the sequencer has acknowledged but that are in no closed frame yet: a sequencer that dies
 	// has them only in its memory.
 	std::deque<std::pair<uint32_t, std::vector<uint8_t>>> g_ackedOpen;
@@ -463,7 +469,11 @@ namespace
 			if (usable && r.ok && frame > g_closedThrough && frame <= closedThrough && g_history.emplace(frame, f).second)
 			{
 				for (auto& blob : f.Blobs)
+				{
 					g_ownClosed += blob.House == g_house ? 1 : 0;
+					if (blob.Data.size() == 1 && blob.Data[0] == ExitEventType && blob.House < 32)
+						g_exitsSeen |= 1u << blob.House;
+				}
 				g_frames.emplace(frame, std::move(f));
 			}
 		}
@@ -480,13 +490,10 @@ namespace
 
 		while (!g_ackedOpen.empty() && g_ackedOpen.front().first <= g_ownClosed)
 			g_ackedOpen.pop_front();
-		if (g_ackedOpen.size() > 1024)
-		{
-			// The count is out of step with the stream; a takeover would resend too much.
-			if (++g_anomalies <= 20)
-				LogF("[V5] %u acknowledged orders not seen in a closed frame (own closed %u)", (unsigned)g_ackedOpen.size(), g_ownClosed);
-			g_ackedOpen.pop_front();
-		}
+		// Kept however many: dropping one would lose it in a takeover. Only said, as the count is
+		// likely out of step with the stream.
+		if (g_ackedOpen.size() > 1024 && (g_ackedOpen.size() & 1023) == 1 && ++g_anomalies <= 20)
+			LogF("[V5] %u acknowledged orders not seen in a closed frame (own closed %u)", (unsigned)g_ackedOpen.size(), g_ownClosed);
 
 		const uint8_t ctrlCount = r.U8();
 		for (uint8_t i = 0; i < ctrlCount && r.ok; ++i)
@@ -631,6 +638,7 @@ namespace
 		g_history.clear();
 		g_historyFrom = -1;
 		g_ownClosed = 0;
+		g_exitsSeen = 0;
 		g_ackedOpen.clear();
 		g_takeoverFrozen = false;
 	}
@@ -856,6 +864,7 @@ V5Net::TakeoverPoint V5Net::TakeoverFreeze()
 	TakeoverPoint point;
 	point.ClosedThrough = g_closedThrough;
 	point.OwnClosed = g_ownClosed;
+	point.ExitedHouses = g_exitsSeen;
 	point.HistoryFrom = g_historyFrom;
 	point.ServerFps = g_serverFps;
 	LogF("[V5] takeover: no more frames taken; closed through %d, %u own orders closed, %u acknowledged in no closed frame, "
@@ -873,7 +882,13 @@ void V5Net::TakeoverThaw()
 	LogF("[V5] takeover called off: taking frames again");
 }
 
-void V5Net::RejoinAfterTakeover(SendFn send)
+uint32_t V5Net::ExitedHouses()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	return g_exitsSeen;
+}
+
+void V5Net::RejoinAfterTakeover(SendFn send, bool fresh)
 {
 	std::lock_guard<std::mutex> lock(g_lock);
 	g_takeoverFrozen = false;
@@ -887,7 +902,8 @@ void V5Net::RejoinAfterTakeover(SendFn send)
 	g_highestDownSeq = 0;
 	g_lastServerTime = 0;
 	g_lastServerTimeAt = 0;
-	g_seenCtrlIds.clear();
+	if (fresh)
+		g_seenCtrlIds.clear();
 	// The silence before the next sequencer is heard counts from now.
 	g_lastDownAt = timeGetTime();
 
@@ -895,7 +911,8 @@ void V5Net::RejoinAfterTakeover(SendFn send)
 		g_config.Send = send;
 	g_rejoining = true;
 	g_rejoinedFrom = timeGetTime();
-	LogF("[V5] following the sequencer that took over; %u acknowledged orders go out again, from #%u", (unsigned)resent,
+	LogF("[V5] following %s; %u acknowledged orders go out again, from #%u",
+		fresh ? "the sequencer that took over" : "the old sequencer again", (unsigned)resent,
 		g_unacked.empty() ? g_nextCmdSeq : g_unacked.front().first);
 	if (g_helloSet)
 		SendHelloLocked();
@@ -976,6 +993,13 @@ bool V5Net::PopCtrl(Ctrl& out)
 void V5Net::QueueCommand(std::vector<uint8_t>&& blob)
 {
 	std::lock_guard<std::mutex> lock(g_lock);
+	// Too big for a host-clocked frame: the sequencer would count it taken and drop it, and the count
+	// of this player's orders in the stream would be one out. It isn't numbered at all.
+	if (!UsesOwnSocket() && (int)blob.size() > HostClockedFrameBytes)
+	{
+		LogF("[V5] dropped a %u-byte order blob: too big for a frame", (unsigned)blob.size());
+		return;
+	}
 	g_unacked.emplace_back(g_nextCmdSeq++, std::move(blob));
 	++g_commandsQueued;
 }

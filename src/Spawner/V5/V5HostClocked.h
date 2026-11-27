@@ -103,8 +103,9 @@ namespace V5HostClocked
 	// players left agree on a successor and on the last frame closed that any of them has, and the
 	// successor sequences on from there (see the takeover section of V5HostClocked.cpp).
 	//
-	// How long without a DOWN means the host is gone, with another player to agree with, and alone
-	// (nobody can tell this player's connection going from the host going). 0 = never take over.
+	// How long without a DOWN means the host is gone (8 s), with another player to agree with, and
+	// alone (0 by default = never: a lone player can't tell its own cable going from the host going, and
+	// would win a game the host still plays). 0 = never take over.
 	extern int TakeoverSilenceMs;
 	extern int TakeoverSoloSilenceMs;
 	// On the game thread, as often as it can: the stall loop, each frame, the desync panel's loop and
