@@ -224,7 +224,8 @@ namespace
 		int Frame;             // the frame its OutList entry was first seen at
 	};
 	std::deque<PendingOrder> g_pending;
-	std::deque<std::pair<unsigned int, unsigned char>> g_seenRecent; // stamp+type of entries already noted
+	std::deque<std::pair<unsigned int, unsigned int>> g_seenRecent; // (slot<<8|type, stamp) of entries already noted
+	int g_debugMatches = 0;
 
 	struct Window // one second's worth, reset by the writer
 	{
@@ -466,7 +467,9 @@ namespace
 			if (ev->HouseIndex != local || !IsOrder(type))
 				continue;
 
-			const auto key = std::make_pair((unsigned int)q.Timings[slot], type);
+			// A burst of the same order type is stamped in the same millisecond, so the slot is part of
+			// the key: an entry keeps its slot until the queue drains it.
+			const auto key = std::make_pair(((unsigned int)slot << 8) | type, (unsigned int)q.Timings[slot]);
 			if (std::find(g_seenRecent.begin(), g_seenRecent.end(), key) != g_seenRecent.end())
 				continue; // still waiting in the list from an earlier frame
 
@@ -576,6 +579,12 @@ void Telemetry::OnEventExecuted(const EventClass* pEvent)
 
 		const float ms = (float)(nowMs - order.QueuedMs);
 		const int frames = (int)Unsorted::CurrentFrame - order.Frame;
+		if (g_debugMatches < 40)
+		{
+			++g_debugMatches;
+			Debug::Log("[Telemetry] order type %d queued at frame %d (+%ums) executed at frame %d (event frame %u): %.0f ms, %d frames, %d pending\n",
+				(int)type, order.Frame, order.QueuedMs, (int)Unsorted::CurrentFrame, (unsigned)pEvent->Frame, ms, frames, (int)g_pending.size());
+		}
 		g_win.DelayMs.push_back(ms);
 		g_win.DelayFrames.push_back(frames);
 		g_total.DelayMs.push_back(ms);
