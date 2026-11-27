@@ -79,9 +79,10 @@ namespace
 	constexpr int CopySpacingMs = 6;
 	constexpr int DisconnectSeconds = 30;
 	constexpr int MinFps = 15;
-	// What the lockstep leaves over a frame's cost when it picks the game speed (Process 17.9 ms
-	// gave 52 fps, 27.9 ms gave 34).
-	constexpr double CostMargin = 1.07;
+	// Over a frame's reported cost (Process + drawing every frame) when picking the game speed.
+	// The lockstep ran a 20 ms-Process PC at 44 fps (22.7 ms a frame), the same as that PC's
+	// full reported cost, so none: matching it, not running slower.
+	constexpr double CostMargin = 1.0;
 
 	struct Writer
 	{
@@ -1215,9 +1216,11 @@ namespace
 			return;
 		}
 
-		// Back up, in steps, once everyone has kept up for a while and the costs allow it.
-		const double ceiling = target > 0 ? target : (double)g_nominalFps;
-		if (fps < ceiling && ceiling - fps >= 2 && g_allCaughtUpSince != Clock::time_point {}
+		// Back up, in steps, once everyone has kept up for a while and the costs allow it - by a
+		// clear margin: a cost that wavers by a millisecond would otherwise flip the rate up and
+		// down every few seconds (lowering takes 2 fps under, raising 3 over).
+		const double ceiling = target <= 0 || target >= g_nominalFps ? (double)g_nominalFps : target - 1;
+		if (fps < ceiling && (ceiling - fps >= 2 || ceiling >= g_nominalFps) && g_allCaughtUpSince != Clock::time_point {}
 			&& now - g_allCaughtUpSince >= std::chrono::seconds(10))
 		{
 			const double next = std::min(ceiling, std::ceil(fps * 1.1));
