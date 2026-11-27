@@ -57,6 +57,7 @@
 #include <IPXConnClass.h>
 #include <WinsockInterfaceClass.h>
 #include <Spawner/V5/V5.h>
+#include <Spawner/V5/V5HostClocked.h>
 
 // Netcode pieces of this spawner that keep their own state across frames, and
 // so must start over when a save is loaded mid-game.
@@ -403,6 +404,9 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 
 		Check_Heartbeat_Timeouts();
 		Update_Chat_Placeholder();
+
+		// A host-clocked game's host can go silent while the panels are open: the others take over.
+		V5HostClocked::TakeoverTick();
 
 		// NetStress (DesyncChoice): the game master decides by itself after 3 s, so automated runs can test each path.
 		if (TestAutoDecision != 0 && IsHostDialog && !test_decided

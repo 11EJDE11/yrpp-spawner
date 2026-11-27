@@ -179,6 +179,8 @@ namespace
 		Clock::time_point RemovedToldAt {};
 		bool UnstableNotified = false;
 		bool DisconnectNotified = false;
+		// An UP of its echoed this sequencer's clock: it has had a DOWN from it (a takeover's hold).
+		bool EchoSeen = false;
 
 		bool Active() const { return Joined && !Exited; }
 	};
@@ -292,6 +294,14 @@ namespace
 	Clock::time_point g_lastFrozenDown {};
 	bool g_handoverAcked = false;
 	Clock::time_point g_handoverAckedAt {};
+
+	// Taken over from a sequencer that went silent: no frame closes until g_holdQuorum players (this
+	// machine's included) have had a DOWN from this one. A player locked to it can't be part of another
+	// successor's quorum, so at most one successor goes on. With no quorum in time it gives up.
+	constexpr int TakeoverHoldSeconds = 8;
+	bool g_takeoverHold = false;
+	int g_holdQuorum = 1;
+	Clock::time_point g_holdSince {};
 
 	// Taking over, on the successor, before it runs: the parts so far.
 	std::mutex g_resumeLock;
@@ -893,6 +903,7 @@ namespace
 
 		if (echoServerTime != 0)
 		{
+			slot.EchoSeen = true;
 			const long long rtt = (long long)(NowMs() - echoServerTime) - echoHold;
 			if (rtt >= 0 && rtt < 5000)
 				slot.RttMs = slot.RttMs < 0 ? (int)rtt : (int)((slot.RttMs * 7 + rtt) / 8);
@@ -1575,6 +1586,61 @@ namespace
 		}
 	}
 
+	// A takeover's hold: the clock starts once a quorum of the players has heard this sequencer.
+	void TakeoverHoldHousekeeping(Clock::time_point now)
+	{
+		CheckSilence(now, Deaf(now));
+
+		if (now - g_lastStatus >= std::chrono::seconds(1))
+		{
+			g_lastStatus = now;
+			AddCtrl(CtrlStatus, BuildStatus(now), 8);
+		}
+
+		int heard = 0, staying = 0;
+		for (auto& [house, s] : g_slots)
+		{
+			if (!s.Active())
+				continue;
+			++staying;
+			heard += s.Peer == V5Host::LocalPeer || s.EchoSeen ? 1 : 0;
+		}
+
+		if (heard >= g_holdQuorum || (staying > 0 && heard == staying))
+		{
+			g_takeoverHold = false;
+			g_rateBaseFrame = g_closedThrough + 1;
+			g_rateBaseTime = now;
+			g_lastRateChange = now;
+			g_allCaughtUpSince = {};
+			for (auto& [house, s] : g_slots)
+				s.BehindSampledAt = {};
+			LogF("TAKEOVER: %d of %d players hear this sequencer after %.1f s; the clock goes on from frame %d%s", heard, staying,
+				Seconds(now - g_holdSince), g_closedThrough + 1, g_paused ? " once the desync panels decide" : "");
+			if (const Slot* pLocal = SlotOfPeer(V5Host::LocalPeer))
+				AddNotice(pLocal->Name + " took over as the host");
+			return;
+		}
+
+		if (now - g_holdSince >= std::chrono::seconds(TakeoverHoldSeconds))
+		{
+			// Too few hear it to be sure no other successor goes on: nobody goes on with this one.
+			LogF("TAKEOVER: only %d of the %d players needed heard this sequencer in %d s; it gives up", heard, g_holdQuorum,
+				TakeoverHoldSeconds);
+			g_takeoverHold = false;
+			AddNotice("couldn't take over as the host: too few players could be reached");
+			EndGame("takeover: too few players heard the new sequencer");
+			for (int i = 0; i < 3; ++i)
+			{
+				for (auto& [house, s] : g_slots)
+				{
+					if (s.Peer != -2 && s.Active())
+						SendDown(s);
+				}
+			}
+		}
+	}
+
 	void RunningHousekeeping(Clock::time_point now)
 	{
 		CheckSilence(now, Deaf(now));
@@ -1628,6 +1694,10 @@ namespace
 				LogF("Start barrier timed out");
 				TryStart(true);
 			}
+		}
+		else if (g_state == GameState::Running && !g_frozen && g_takeoverHold)
+		{
+			TakeoverHoldHousekeeping(now);
 		}
 		else if (g_state == GameState::Running && !g_frozen && g_paused)
 		{
@@ -1938,12 +2008,13 @@ namespace
 						}
 					}
 				}
-				else if (g_state == GameState::Running && g_paused)
+				else if (g_state == GameState::Running && (g_paused || g_takeoverHold))
 				{
 					// Stopped for the desync panels: no frame closes, but the players keep getting the
 					// closed ones and the control entries (the DESYNC that stopped it, and what follows).
-					// Commands that arrive go into the open frame as usual.
-					if (now - g_lastPausedDown >= Ms(33))
+					// Commands that arrive go into the open frame as usual. The same in a takeover's hold,
+					// a little more often: hearing it is what the clock waits for.
+					if (now - g_lastPausedDown >= Ms(g_takeoverHold ? 16 : 33))
 					{
 						g_lastPausedDown = now;
 						for (auto& [house, slot] : g_slots)
@@ -2065,6 +2136,9 @@ namespace
 		g_pauseFrame = -1;
 		g_pauseLoadChosen = false;
 		g_pauseGroups.clear();
+		g_takeoverHold = false;
+		g_holdQuorum = 1;
+		g_holdSince = {};
 		g_baseFrame = 0;
 		g_fps = 60;
 		g_nominalFps = 60;
@@ -2085,6 +2159,21 @@ int V5Host::BeginHandover()
 	std::lock_guard<std::mutex> lock(g_lock);
 	if (g_state != GameState::Running || g_frozen)
 		return g_frozen ? g_successor : -1;
+
+	// Orders still held (the host's own; everyone's with EqualDelay) go into the open frame now: the
+	// snapshot has the open frame and each player's count of orders taken, not what is held, and an
+	// order counted but in no frame would be lost - and put the clients' count of their own orders in
+	// the stream (a crash takeover's) out of step.
+	for (auto& held : g_held)
+	{
+		auto s = g_slots.find(held.House);
+		if (s != g_slots.end() && s->second.Active())
+		{
+			Assign((uint8_t)held.House, std::move(held.Blob));
+			++s->second.CommandsAssigned;
+		}
+	}
+	g_held.clear();
 
 	// The host's own player leaves: its EXIT goes in now, so the successor has it.
 	if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer))
@@ -2194,6 +2283,117 @@ bool V5Host::ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int 
 	w.U32(g_config.GameId);
 	w.U32(term);
 	Send(fromPeer, ack, w.len);
+	return true;
+}
+
+bool V5Host::StartFromTakeover(const TakeoverState& state, int localHouse, const Config& config, SendFn send)
+{
+	if (g_running.load())
+		return false;
+
+	{
+		std::lock_guard<std::mutex> in(g_inLock);
+		g_inbound.clear();
+	}
+
+	std::lock_guard<std::mutex> lock(g_lock);
+	g_config = config;
+	g_send = send;
+	g_epoch = Clock::now();
+	ResetState();
+
+	const auto now = Clock::now();
+	const int fps = state.Fps >= 10 && state.Fps <= 60 ? state.Fps : 60;
+	g_fps = fps;
+	g_nominalFps = fps;
+	g_currentFps = state.CurrentFps > 0 ? std::min(std::max(state.CurrentFps, std::min(MinFps, fps)), fps) : fps;
+	g_closedThrough = state.ClosedThrough;
+	g_baseFrame = state.ClosedThrough + 1;
+	g_lastComparedFrame = state.ClosedThrough;
+	g_rateBaseFrame = state.ClosedThrough + 1;
+	g_rateBaseTime = now;
+	g_lastRateChange = now;
+	// The clients forgot the old sequencer's control ids when they followed this one.
+	g_nextCtrlId = 1;
+
+	for (auto& f : state.Frames)
+	{
+		if (f.Frame > state.ClosedThrough)
+			continue;
+		EventFrame frame { f.Frame, {}, 0 };
+		for (auto& [house, blob] : f.Blobs)
+		{
+			frame.Bytes += 3 + (int)blob.size();
+			frame.Blobs.emplace_back(house, blob);
+			++g_totalBlobs;
+		}
+		g_eventFrames.push_back(std::move(frame));
+	}
+	std::sort(g_eventFrames.begin(), g_eventFrames.end(), [](const EventFrame& a, const EventFrame& b) { return a.Frame < b.Frame; });
+
+	for (auto& t : state.Slots)
+	{
+		if (t.House < 0)
+			continue;
+		Slot& s = g_slots[t.House];
+		s.House = t.House;
+		s.Name = t.Name.empty() ? "house " + std::to_string(t.House) : t.Name;
+		s.Joined = true;
+		s.Ready = true;
+		s.LastHeard = now;
+		s.NextCmdSeq = t.NextCmdSeq;
+		s.RecvWatermark = t.ClosedThrough;
+		s.Peer = t.House == localHouse ? V5Host::LocalPeer : -2;
+		for (int peer = 0; peer < 8 && s.Peer == -2 && g_peerHousesKnown; ++peer)
+		{
+			if (g_peerHouses[peer] == t.House)
+				s.Peer = peer;
+		}
+	}
+
+	g_state = GameState::Running;
+	g_takeoverHold = true;
+	g_holdQuorum = std::max(1, state.Quorum);
+	g_holdSince = now;
+
+	// The old host's house and anyone who didn't take part leave the game in frame T+1, which every
+	// player that goes on executes.
+	for (auto& t : state.Slots)
+	{
+		auto it = g_slots.find(t.House);
+		if (!t.Staying && it != g_slots.end())
+			ExitSlot(it->second, "lost connection", true);
+	}
+
+	if (state.Paused)
+	{
+		// Stopped for the desync panels when the old host went: it stays stopped, and the panels'
+		// decision comes here.
+		g_paused = true;
+		g_pauseId = state.PauseId;
+		g_pauseFrame = state.PauseFrame;
+		g_pauseGroups = state.PauseGroups;
+		g_pausedAt = now;
+		g_lastComparedFrame = std::max(g_lastComparedFrame, state.PauseFrame);
+	}
+
+	g_term = state.Term;
+	g_running = true;
+	g_thread = std::thread(TickLoop);
+
+	std::string staying;
+	for (auto& [house, s] : g_slots)
+	{
+		if (s.Active())
+		{
+			char part[48];
+			sprintf_s(part, " %d(next order #%u, has %d)", house, s.NextCmdSeq, s.RecvWatermark);
+			staying += part;
+		}
+	}
+	LogF("TAKEOVER: sequencing from frame %d as house %d (term %u, %d frames to give out, %d fps, quorum %d%s); staying:%s",
+		g_closedThrough, localHouse, state.Term, (int)g_eventFrames.size(), (int)std::lround(g_currentFps), g_holdQuorum,
+		g_paused ? ", stopped for the desync panels" : "", staying.c_str());
 	return true;
 }
 

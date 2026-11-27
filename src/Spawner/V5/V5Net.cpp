@@ -168,6 +168,20 @@ namespace
 	bool g_rejoining = false;
 	DWORD g_rejoinedFrom = 0;
 
+	// For a takeover from a sequencer that went silent (see V5Net::TakeoverPoint). Every closed frame
+	// taken, for a while after it is executed, so this player can give the successor the ones it lacks;
+	// the history is complete after g_historyFrom.
+	constexpr int HistoryFrames = 1800;
+	std::map<int, V5Net::Frame> g_history;
+	int g_historyFrom = -1;
+	// This player's own orders in the closed frames taken.
+	uint32_t g_ownClosed = 0;
+	// Orders the sequencer has acknowledged but that are in no closed frame yet: a sequencer that dies
+	// has them only in its memory.
+	std::deque<std::pair<uint32_t, std::vector<uint8_t>>> g_ackedOpen;
+	// A takeover is being agreed: no frames are taken meanwhile.
+	bool g_takeoverFrozen = false;
+
 	bool UsesOwnSocket()
 	{
 		return g_config.Send == nullptr;
@@ -330,7 +344,7 @@ namespace
 		const uint8_t total = r.U8();
 		const uint32_t base = r.U32();
 		const uint16_t fps = r.U16();
-		if (!r.ok || gameId != g_config.GameId)
+		if (!r.ok || gameId != g_config.GameId || g_takeoverFrozen)
 			return;
 
 		if (g_rejoining)
@@ -375,7 +389,7 @@ namespace
 		const uint32_t serverTime = r.U32();
 		const uint16_t fps = r.U16();
 		const uint8_t flags = r.U8();
-		if (!r.ok || gameId != g_config.GameId)
+		if (!r.ok || gameId != g_config.GameId || g_takeoverFrozen)
 			return;
 
 		// Sequence accounting (copies share a sequence number).
@@ -411,12 +425,14 @@ namespace
 			g_gotFirstDown = true;
 			if (coverFrom > g_closedThrough)
 				g_closedThrough = coverFrom;
+			g_historyFrom = g_closedThrough;
 			LogF("[V5] first DOWN: cover %d closed %d", coverFrom, closedThrough);
 		}
 
-		// Commands the server has assigned.
+		// Commands the server has assigned. Kept until a closed frame holds them.
 		while (!g_unacked.empty() && g_unacked.front().first <= cmdAck)
 		{
+			g_ackedOpen.push_back(std::move(g_unacked.front()));
 			g_unacked.pop_front();
 			++g_commandsAcked;
 		}
@@ -444,12 +460,33 @@ namespace
 				f.Blobs.push_back({ house, std::vector<uint8_t>(data, data + len) });
 			}
 
-			if (usable && r.ok && frame > g_closedThrough && frame <= closedThrough)
+			if (usable && r.ok && frame > g_closedThrough && frame <= closedThrough && g_history.emplace(frame, f).second)
+			{
+				for (auto& blob : f.Blobs)
+					g_ownClosed += blob.House == g_house ? 1 : 0;
 				g_frames.emplace(frame, std::move(f));
+			}
 		}
 
 		if (r.ok && usable && closedThrough > g_closedThrough)
+		{
 			g_closedThrough = closedThrough;
+			if (g_closedThrough - HistoryFrames > g_historyFrom)
+			{
+				g_historyFrom = g_closedThrough - HistoryFrames;
+				g_history.erase(g_history.begin(), g_history.upper_bound(g_historyFrom));
+			}
+		}
+
+		while (!g_ackedOpen.empty() && g_ackedOpen.front().first <= g_ownClosed)
+			g_ackedOpen.pop_front();
+		if (g_ackedOpen.size() > 1024)
+		{
+			// The count is out of step with the stream; a takeover would resend too much.
+			if (++g_anomalies <= 20)
+				LogF("[V5] %u acknowledged orders not seen in a closed frame (own closed %u)", (unsigned)g_ackedOpen.size(), g_ownClosed);
+			g_ackedOpen.pop_front();
+		}
 
 		const uint8_t ctrlCount = r.U8();
 		for (uint8_t i = 0; i < ctrlCount && r.ok; ++i)
@@ -590,6 +627,12 @@ namespace
 
 		g_rejoining = false;
 		g_rejoinedFrom = 0;
+
+		g_history.clear();
+		g_historyFrom = -1;
+		g_ownClosed = 0;
+		g_ackedOpen.clear();
+		g_takeoverFrozen = false;
 	}
 
 	DWORD WINAPI NetThread(LPVOID)
@@ -798,6 +841,75 @@ void V5Net::Rejoin(SendFn send)
 	LogF("[V5] the sequencer moved; saying HELLO to the new host");
 	if (g_helloSet)
 		SendHelloLocked();
+}
+
+V5Net::TakeoverPoint V5Net::TakeoverFreeze()
+{
+	{
+		// Whatever of the old sequencer's is still queued is for nobody now.
+		std::lock_guard<std::mutex> in(g_inLock);
+		g_inbound.clear();
+	}
+
+	std::lock_guard<std::mutex> lock(g_lock);
+	g_takeoverFrozen = true;
+	TakeoverPoint point;
+	point.ClosedThrough = g_closedThrough;
+	point.OwnClosed = g_ownClosed;
+	point.HistoryFrom = g_historyFrom;
+	point.ServerFps = g_serverFps;
+	LogF("[V5] takeover: no more frames taken; closed through %d, %u own orders closed, %u acknowledged in no closed frame, "
+		"%u unacknowledged, history from %d", g_closedThrough, g_ownClosed, (unsigned)g_ackedOpen.size(),
+		(unsigned)g_unacked.size(), g_historyFrom);
+	return point;
+}
+
+void V5Net::TakeoverThaw()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (!g_takeoverFrozen)
+		return;
+	g_takeoverFrozen = false;
+	LogF("[V5] takeover called off: taking frames again");
+}
+
+void V5Net::RejoinAfterTakeover(SendFn send)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	g_takeoverFrozen = false;
+
+	// In order: the acknowledged ones are older than any unacknowledged one.
+	const size_t resent = g_ackedOpen.size();
+	for (auto it = g_ackedOpen.rbegin(); it != g_ackedOpen.rend(); ++it)
+		g_unacked.push_front(std::move(*it));
+	g_ackedOpen.clear();
+
+	g_highestDownSeq = 0;
+	g_lastServerTime = 0;
+	g_lastServerTimeAt = 0;
+	g_seenCtrlIds.clear();
+	// The silence before the next sequencer is heard counts from now.
+	g_lastDownAt = timeGetTime();
+
+	if (send)
+		g_config.Send = send;
+	g_rejoining = true;
+	g_rejoinedFrom = timeGetTime();
+	LogF("[V5] following the sequencer that took over; %u acknowledged orders go out again, from #%u", (unsigned)resent,
+		g_unacked.empty() ? g_nextCmdSeq : g_unacked.front().first);
+	if (g_helloSet)
+		SendHelloLocked();
+}
+
+bool V5Net::GetClosedFrames(int after, int through, std::vector<Frame>& out)
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	out.clear();
+	if (after < g_historyFrom || through > g_closedThrough || through < after)
+		return false;
+	for (auto it = g_history.upper_bound(after); it != g_history.end() && it->first <= through; ++it)
+		out.push_back(it->second);
+	return true;
 }
 
 void V5Net::SetHello(uint8_t house, uint32_t startFrame, uint32_t scenarioCrc, uint32_t contentKey, uint16_t fps,

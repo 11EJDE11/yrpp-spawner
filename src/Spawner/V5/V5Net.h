@@ -115,6 +115,32 @@ namespace V5Net
 	// this player says HELLO to it again until it answers, then carries on where it was.
 	void Rejoin(SendFn send);
 
+	// Taking over from a sequencer that has gone silent (host-clocked games, V5HostClocked).
+	//
+	// What this player has of the stream: the closed frames through ClosedThrough, kept from just after
+	// HistoryFrom (the frames themselves, executed or not), and how many of this player's own orders
+	// those frames hold. Orders are numbered from 1 and every one ends up in the stream once, in order,
+	// so the orders closed are exactly 1..OwnClosed.
+	struct TakeoverPoint
+	{
+		int ClosedThrough = -1;
+		uint32_t OwnClosed = 0;
+		int HistoryFrom = -1;
+		int ServerFps = 0;
+	};
+
+	// Takes no more frames, so what it reports stays true; the point it stopped at.
+	TakeoverPoint TakeoverFreeze();
+	// The sequencer was there after all: frames are taken again (it sends the ones missed again).
+	void TakeoverThaw();
+	// Follows a sequencer that took over: frames are taken again, the orders the old one acknowledged
+	// that are in no closed frame this player has go out again (the new one knows which it has),
+	// and the DOWN numbering, the time echo and the control ids start afresh. Then as Rejoin.
+	void RejoinAfterTakeover(SendFn send);
+	// The closed frames this player has kept in (after, through], in order (event-bearing ones only).
+	// False if it doesn't have all of them.
+	bool GetClosedFrames(int after, int through, std::vector<Frame>& out);
+
 	// Identity and readiness, sent in HELLO until the server starts the game.
 	void SetHello(uint8_t house, uint32_t startFrame, uint32_t scenarioCrc, uint32_t contentKey, uint16_t fps,
 		const std::vector<std::pair<uint8_t, uint8_t>>& slotHouses, const std::string& name, bool ready);

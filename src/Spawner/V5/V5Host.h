@@ -37,6 +37,8 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace V5Host
 {
@@ -108,6 +110,44 @@ namespace V5Host
 	// The successor: takes a part of the handover; once it has all of them it starts the
 	// sequencer from that state, as house localHouse. True once started.
 	bool ResumeFromHandover(int fromPeer, const uint8_t* data, int len, int localHouse, const Config& config, SendFn send);
+
+	// Taking over from a sequencer whose machine went silent (a crash, a kill): the remaining players
+	// agreed on this machine and on the last frame closed, T, and gave it every closed frame it lacked
+	// (V5HostClocked). The sequencer starts from T: the houses leaving (the old host's, and any player
+	// that didn't take part) get an EXIT in frame T+1, and the clock stays stopped until a quorum of
+	// the players has heard it, so that only one successor can ever go on.
+	struct TakeoverSlot
+	{
+		int House = -1;
+		std::string Name;
+		bool Staying = false;      // took part; the others leave the game at T+1
+		int ClosedThrough = -1;    // the last closed frame its client has
+		uint32_t NextCmdSeq = 1;   // its first order no closed frame holds
+	};
+
+	struct TakeoverFrame
+	{
+		int Frame = 0;
+		std::vector<std::pair<uint8_t, std::vector<uint8_t>>> Blobs;
+	};
+
+	struct TakeoverState
+	{
+		uint32_t Term = 0;
+		int ClosedThrough = -1;   // T
+		int Fps = 60;             // the game's frame rate
+		int CurrentFps = 0;       // the rate the old sequencer last ran at; 0 = the game's
+		int Quorum = 1;           // players (this one included) that must hear it before the clock starts
+		std::vector<TakeoverSlot> Slots;
+		std::vector<TakeoverFrame> Frames; // the event-bearing closed frames some player still lacks
+		// The old sequencer had stopped its clock for the desync panels.
+		bool Paused = false;
+		uint8_t PauseId = 0;
+		int PauseFrame = -1;
+		std::vector<std::pair<uint32_t, uint32_t>> PauseGroups; // crc -> houses (bit mask)
+	};
+
+	bool StartFromTakeover(const TakeoverState& state, int localHouse, const Config& config, SendFn send);
 
 	// Which house plays on each of the game's connections (peer index -> house), from the game thread
 	// once the houses exist. A HELLO is accepted only for the house of the connection it came on.

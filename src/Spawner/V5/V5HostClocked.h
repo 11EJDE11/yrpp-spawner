@@ -97,4 +97,26 @@ namespace V5HostClocked
 	// lockstep does. False if it can't be (that house's player is gone).
 	void StopForReload();
 	bool PrepareRestart(int hostHouse);
+
+	// Crash takeover: the sequencer's machine has gone silent with no handover (a crash, a kill). The
+	// players left agree on a successor and on the last frame closed that any of them has, and the
+	// successor sequences on from there (see the takeover section of V5HostClocked.cpp).
+	//
+	// How long without a DOWN means the host is gone, with another player to agree with, and alone
+	// (nobody can tell this player's connection going from the host going). 0 = never take over.
+	extern int TakeoverSilenceMs;
+	extern int TakeoverSoloSilenceMs;
+	// On the game thread, as often as it can: the stall loop, each frame, the desync panel's loop and
+	// every datagram the engine reads (Divert).
+	void TakeoverTick();
+	// A takeover is under way: no frames come until it is done.
+	bool TakeoverInProgress();
+	// It didn't complete in time: the game ends as when the host is lost.
+	bool TakeoverExpired();
+	// The others took over from this machine (it was the host, or left out): its game can't go on.
+	bool Fenced();
+	// What the sequencer last said: the houses still in the game (bit mask), and a desync pause (the
+	// frame out of sync, the last frame closed before it stopped, each house's CRC).
+	void NoteStatus(uint32_t activeHouses);
+	void NoteDesyncPause(bool paused, int pauseId, int frame, int closed, const int* houses, const unsigned int* crcs, int count);
 }

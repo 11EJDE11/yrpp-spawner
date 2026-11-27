@@ -660,9 +660,12 @@ namespace
 					break;
 				std::string line = "[V5] status:";
 				const int n = p[0];
+				uint32_t playing = 0;
 				for (int i = 0; i < n && 1 + (i + 1) * 10 <= (int)p.size(); ++i)
 				{
 					const uint8_t* e = &p[1 + i * 10];
+					if (e[2] != 4 && e[1] < 32) // not exited
+						playing |= 1u << e[1];
 					uint16_t rtt, behind, silent;
 					std::memcpy(&rtt, e + 3, 2);
 					std::memcpy(&behind, e + 5, 2);
@@ -672,6 +675,9 @@ namespace
 						e[0], e[1] == 0xFF ? -1 : e[1], e[2], rtt, behind, silent, e[9]);
 					line += part;
 				}
+				// Who takes part if the host's machine goes silent.
+				if (V5HostClocked::Enabled)
+					V5HostClocked::NoteStatus(playing);
 				// Status arrives every second; keep the log readable.
 				static int counter = 0;
 				if ((counter++ % 10) == 0)
@@ -732,6 +738,9 @@ namespace
 					g_pauseSeqHouse = p[trailer + 6] == 0xFF ? -1 : p[trailer + 6];
 					std::memcpy(&g_pauseClosed, &p[trailer + 7], 4);
 					g_desyncPaused = true;
+					// A successor taking over from a host that went keeps the clock stopped.
+					V5HostClocked::NoteDesyncPause(true, g_handledPauseId, frame, g_pauseClosed, houses.data(), crcs.data(),
+						(int)houses.size());
 
 					// A decision kept from an earlier pause doesn't belong to this one.
 					V5HostClocked::ClearPendingResolve();
@@ -854,6 +863,17 @@ namespace
 			WWMessageBox::Instance.Process(message.c_str(), L"OK", nullptr, nullptr);
 		Game::IsActive = false;
 		V5::Shutdown(2);
+	}
+
+	// The others took over from this machine while it couldn't reach them (it was the host, or it was
+	// left out): its house has left their game, and its own can't go on with them.
+	bool FailIfFenced()
+	{
+		if (!V5HostClocked::Fenced() || g_failed)
+			return false;
+		g_endReason = "left: the others took over without this player";
+		FailGame(L"V5: you lost the connection to the other players for too long, and they carried on without you.");
+		return true;
 	}
 
 	// This player's HELLO, ready to start at startFrame: from the barrier at that frame, or ahead
@@ -1289,6 +1309,13 @@ void V5::QueueAI()
 
 	DrainNetLog();
 
+	if (V5HostClocked::Enabled)
+	{
+		V5HostClocked::TakeoverTick();
+		if (FailIfFenced())
+			return;
+	}
+
 	// The sync CRC for this frame, at the same point the engine takes it.
 	Compute_Game_CRC();
 	const int frame = Unsorted::CurrentFrame;
@@ -1351,14 +1378,37 @@ void V5::QueueAI()
 			const DWORD now = timeGetTime();
 			const DWORD waited = now - start;
 
+			// The host's machine has gone silent, and the others take over from it (V5HostClocked): the
+			// lost-connection wait below is for that to be done, which gives up by itself in 20 s.
+			bool takingOver = false;
+			if (V5HostClocked::Enabled)
+			{
+				V5HostClocked::TakeoverTick();
+				if (FailIfFenced())
+					return;
+				if (V5HostClocked::TakeoverExpired())
+				{
+					char note[64];
+					sprintf_s(note, "frame %d waited %lu ms", frame, waited);
+					Telemetry::Note("v5_takeover_failed", note);
+					FailGame(L"V5: lost connection to the server.");
+					return;
+				}
+				takingOver = V5HostClocked::TakeoverInProgress();
+				if (takingOver)
+					timeoutFrom = now;
+			}
+
 			if (waited >= 1000 && now - lastNotice >= 3000)
 			{
 				lastNotice = now;
 				noticed = true;
 				const auto s = V5Net::GetStats();
 				Debug::Log("[V5] stalled %lums at frame %d (closed %d, last DOWN %dms ago, rtt %d)%s\n",
-					waited, frame, s.ClosedThrough, s.LastDownAgeMs, s.RttMs, g_desyncPaused ? " for the desync panels" : "");
-				Print(g_desyncPaused ? L"V5: the game is stopped: it went out of sync, and the players are deciding what to do..."
+					waited, frame, s.ClosedThrough, s.LastDownAgeMs, s.RttMs,
+					takingOver ? " while the players take over from the host" : g_desyncPaused ? " for the desync panels" : "");
+				Print(takingOver ? L"V5: the host has stopped responding; the other players are taking over..."
+					: g_desyncPaused ? L"V5: the game is stopped: it went out of sync, and the players are deciding what to do..."
 					: L"V5: waiting for the server (your connection)...", 0);
 			}
 
@@ -1413,7 +1463,10 @@ void V5::QueueAI()
 
 	// Frames close again after a pause (a player that was behind executes those before it first).
 	if (V5::Active && g_desyncPaused && frame > g_pauseClosed)
+	{
 		g_desyncPaused = false;
+		V5HostClocked::NoteDesyncPause(false, 0, -1, -1, nullptr, nullptr, 0);
+	}
 
 	// Unpack every closed frame we have not unpacked yet, ours included, bounded so a long
 	// catch-up cannot overfill the DoList.

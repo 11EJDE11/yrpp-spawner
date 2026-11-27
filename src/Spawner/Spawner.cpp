@@ -491,6 +491,8 @@ void Spawner::InitNetwork()
 		else
 			V5HostClocked::Configure(pSpawnerConfig->V5Host, pSpawnerConfig->V5HostDelayMs);
 		V5HostClocked::HostDelayMs = pSpawnerConfig->V5HostDelayMs;
+		V5HostClocked::TakeoverSilenceMs = pSpawnerConfig->V5TakeoverSilenceMs;
+		V5HostClocked::TakeoverSoloSilenceMs = pSpawnerConfig->V5TakeoverSoloSilenceMs;
 		V5HostClocked::EqualDelay = pSpawnerConfig->V5EqualDelay;
 		V5::SmoothSwitch = pSpawnerConfig->V5SmoothSwitch;
 	}

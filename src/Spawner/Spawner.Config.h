@@ -200,6 +200,8 @@ public:
 	bool V5EqualDelay;
 	bool V5SmoothSwitch;  // switching from the lockstep: start early and ease each player into it    // every player's orders are held to the farthest player's round trip
 	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
+	int  V5TakeoverSilenceMs;     // no DOWN this long: the others take over from the host (0 = never)
+	int  V5TakeoverSoloSilenceMs; // the same with one player left, who has nobody to agree with
 	int  V5StartFrame;    // the lockstep runs until this frame, then host-clocked V5 takes over; 0 = from the start
 
 	// Players Options
@@ -337,6 +339,8 @@ public:
 		, V5EqualDelay { false }
 		, V5SmoothSwitch { false }
 		, V5HostDelayMs { -1 }
+		, V5TakeoverSilenceMs { 3000 }
+		, V5TakeoverSoloSilenceMs { 10000 }
 		, V5StartFrame { 0 }
 
 		// Players Options
