@@ -47,6 +47,7 @@ bool V5HostClocked::IsHost = false;
 int V5HostClocked::HostPeer = -1;
 int V5HostClocked::Players = 0;
 int V5HostClocked::HostDelayMs = -1;
+bool V5HostClocked::EqualDelay = false;
 volatile int V5HostClocked::EngineSocket = -1;
 unsigned int V5HostClocked::Diverted = 0;
 bool V5HostClocked::Auto = false;
@@ -135,6 +136,7 @@ namespace
 		host.GameId = GameId();
 		host.ExpectedPlayers = V5HostClocked::Players;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
+		host.EqualDelay = V5HostClocked::EqualDelay;
 		host.MaxDatagram = MaxDatagram - TermTrailer;
 		// A game switching mid-way has everyone in it already: those who don't answer soon are gone.
 		host.StartBarrierSeconds = V5HostClocked::Auto || g_restart ? 20 : 120;

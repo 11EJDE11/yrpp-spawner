@@ -209,6 +209,7 @@ namespace
 	{
 		Clock::time_point Due;
 		std::vector<uint8_t> Blob;
+		int House = -1;
 	};
 
 	enum class GameState { Waiting, Running, Ended };
@@ -434,6 +435,25 @@ namespace
 				best = slot.RttMs;
 		}
 		return best < 0 ? 0 : std::min(500, best);
+	}
+
+	// How long a player's commands wait before they are given a frame. Normally only the host's,
+	// as long as the best other player's round trip (its orders would otherwise always arrive first).
+	// With EqualDelay, everyone waits as long as the farthest player: the player's own round trip
+	// plus the hold is the farthest round trip for all.
+	int HoldMs(const Slot& slot)
+	{
+		const bool local = slot.Peer == V5Host::LocalPeer;
+		if (!g_config.EqualDelay)
+			return local ? HostDelayMs() : 0;
+		int farthest = 0;
+		for (auto& [house, s] : g_slots)
+		{
+			if (s.Peer != V5Host::LocalPeer && s.Active() && s.RttMs > farthest)
+				farthest = s.RttMs;
+		}
+		const int own = local ? 0 : std::max(0, slot.RttMs);
+		return std::clamp(std::min(farthest, 500) - own, 0, 500);
 	}
 
 	// ---------------------------------------------------------------- send
@@ -903,14 +923,21 @@ namespace
 			{
 				slot.PendingBeforeStart.push_back(std::move(blob));
 			}
-			else if (slot.Peer == V5Host::LocalPeer && HostDelayMs() > 0)
+			else if (const int hold = HoldMs(slot); hold > 0)
 			{
 				// The delay follows the others' round trips; an order is still never let go before
-				// the one given ahead of it.
-				auto due = now + Ms(HostDelayMs());
-				if (!g_held.empty() && due < g_held.back().Due)
-					due = g_held.back().Due;
-				g_held.push_back({ due, std::move(blob) });
+				// the one this player gave ahead of it.
+				auto due = now + Ms(hold);
+				for (auto it = g_held.rbegin(); it != g_held.rend(); ++it)
+				{
+					if (it->House == slot.House)
+					{
+						if (due < it->Due)
+							due = it->Due;
+						break;
+					}
+				}
+				g_held.push_back({ due, std::move(blob), slot.House });
 			}
 			else
 			{
@@ -1921,16 +1948,17 @@ namespace
 				}
 				else if (g_state == GameState::Running)
 				{
-					// The host's own commands, once they have waited as long as the others'.
+					// Held commands (the host's own; everyone's with EqualDelay), once they have waited
+					// as long as the farthest player's.
 					for (auto it = g_held.begin(); it != g_held.end();)
 					{
 						if (now >= it->Due)
 						{
-							Slot* pLocal = SlotOfPeer(V5Host::LocalPeer);
-							if (pLocal && pLocal->Active())
+							auto s = g_slots.find(it->House);
+							if (s != g_slots.end() && s->second.Active())
 							{
-								Assign((uint8_t)pLocal->House, std::move(it->Blob));
-								++pLocal->CommandsAssigned;
+								Assign((uint8_t)it->House, std::move(it->Blob));
+								++s->second.CommandsAssigned;
 							}
 							it = g_held.erase(it);
 						}

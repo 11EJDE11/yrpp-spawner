@@ -197,6 +197,7 @@ public:
 	bool V5HostClocked;
 	bool V5Auto;          // start in the lockstep; the game master switches to host-clocked when it's better
 	wchar_t V5Host[20];   // the host's player name
+	bool V5EqualDelay;    // every player's orders are held to the farthest player's round trip
 	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
 	int  V5StartFrame;    // the lockstep runs until this frame, then host-clocked V5 takes over; 0 = from the start
 
@@ -332,6 +333,7 @@ public:
 		, V5HostClocked { false }
 		, V5Auto { false }
 		, V5Host { L"" }
+		, V5EqualDelay { false }
 		, V5HostDelayMs { -1 }
 		, V5StartFrame { 0 }
 

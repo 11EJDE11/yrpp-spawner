@@ -160,6 +160,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 			V5HostClocked  = pINI->ReadBool(pV5Section, "HostClocked", V5HostClocked);
 			V5Auto         = pINI->ReadBool(pV5Section, "Auto", V5Auto);
 			V5HostDelayMs  = pINI->ReadInteger(pV5Section, "HostDelayMs", V5HostDelayMs);
+			V5EqualDelay   = pINI->ReadBool(pV5Section, "EqualDelay", V5EqualDelay);
 			V5StartFrame   = pINI->ReadInteger(pV5Section, "StartFrame", V5StartFrame);
 			if (INIClassExt::ReadString_WithoutAresHook(pINI, pV5Section, "Host", "", Main::readBuffer, sizeof(Main::readBuffer)) > 0)
 				MultiByteToWideChar(CP_UTF8, 0, Main::readBuffer, -1, V5Host, std::size(V5Host));
