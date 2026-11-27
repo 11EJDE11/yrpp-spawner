@@ -554,6 +554,7 @@ void Spawner::InitNetwork()
 		LatencyLevel::ResponseScale = std::clamp(pSpawnerConfig->LatencyScale, 25, 200);
 		LatencyLevel::ResponseAdd = std::clamp(pSpawnerConfig->LatencyAdd, 0, 30);
 		LatencyLevel::Level1MaxAhead = std::clamp(pSpawnerConfig->Level1MaxAhead, 2, 4);
+		LatencyLevel::OneWayMarginX10 = pSpawnerConfig->LatencyOneWayMargin < 0 ? -1 : std::clamp(pSpawnerConfig->LatencyOneWayMargin, 0, 100);
 		ProtocolZero::ConnectionTimeoutFloor = pSpawnerConfig->ConnectionTimeoutFloor;
 
 		ProtocolZero::NextSendFrame = -1;

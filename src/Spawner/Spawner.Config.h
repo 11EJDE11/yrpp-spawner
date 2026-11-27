@@ -160,6 +160,7 @@ public:
 	int LatencyScale;
 	int LatencyAdd;
 	int Level1MaxAhead;
+	int LatencyOneWayMargin;
 	bool FrameAwareGate;
 	bool FastRetransmit;
 	bool RetransmitBackoff;
@@ -297,6 +298,7 @@ public:
 		, LatencyScale { 100 }
 		, LatencyAdd { 0 }
 		, Level1MaxAhead { 4 }
+		, LatencyOneWayMargin { -1 }
 		, FrameAwareGate { true }
 		, FastRetransmit { true }
 		, RetransmitBackoff { true }

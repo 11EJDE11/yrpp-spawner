@@ -32,6 +32,7 @@ bool LatencyLevel::AllowDescent = false;
 int LatencyLevel::ResponseScale = 100;
 int LatencyLevel::ResponseAdd = 0;
 int LatencyLevel::Level1MaxAhead = 4;
+int LatencyLevel::OneWayMarginX10 = -1;
 int LatencyLevel::TargetMaxAhead = 0;
 
 namespace
@@ -289,6 +290,18 @@ const wchar_t* LatencyLevel::GetLatencyMessage(LatencyLevelEnum latencyLevel)
 
 LatencyLevelEnum LatencyLevel::FromResponseTime(unsigned char rspTime)
 {
+	if (OneWayMarginX10 >= 0)
+	{
+		for (auto i = LatencyLevelEnum::LATENCY_LEVEL_1; i < LatencyLevelEnum::LATENCY_LEVEL_MAX; i = static_cast<LatencyLevelEnum>(1 + static_cast<char>(i)))
+		{
+			// FrameSendRate is the level number (Commit).
+			const int needX10 = (int)rspTime * 5 + (int)i * 10 + OneWayMarginX10;
+			if (needX10 <= GetMaxAhead(i) * 10)
+				return i;
+		}
+		return LatencyLevelEnum::LATENCY_LEVEL_MAX;
+	}
+
 	if (ResponseScale != 100 || ResponseAdd != 0)
 		rspTime = (unsigned char)std::clamp((int)rspTime * ResponseScale / 100 + ResponseAdd, 0, 255);
 
