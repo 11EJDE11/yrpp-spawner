@@ -1252,6 +1252,28 @@ namespace
 			return;
 		}
 
+		// Someone is far behind (a slow start, a hitch): at the rate they can just keep, the backlog
+		// would take ages to clear and every order waits that long. Run a clear step under their
+		// pace until they're caught up; the raise below brings it back.
+		Slot* farBehind = nullptr;
+		for (auto& [house, s] : g_slots)
+		{
+			if (s.Active() && !s.DisconnectNotified && s.Behind > std::max(8.0, fps / 4)
+				&& (!farBehind || s.Behind > farBehind->Behind))
+				farBehind = &s;
+		}
+		if (farBehind && target > 0 && sinceChange >= std::chrono::seconds(2))
+		{
+			const double catchUp = std::max<double>(MinFps, std::floor(target * 0.8));
+			if (fps > catchUp + 1)
+			{
+				char why[160];
+				sprintf_s(why, "letting %s's computer catch up (%d frames behind)", farBehind->Name.c_str(), farBehind->Behind);
+				ChangeRate(fps, catchUp, now, why, false);
+				return;
+			}
+		}
+
 		if (sinceChange < std::chrono::seconds(3))
 			return;
 

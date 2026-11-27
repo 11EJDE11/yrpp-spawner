@@ -986,8 +986,14 @@ namespace
 	{
 		auto& ticks = Game::Network::ProcessingTicks;
 		auto& frames = Game::Network::ProcessingFrames;
-		if (frames >= 128)
+		// The sequencer sets the game speed from these: the first figures come after 16 frames
+		// (a slow PC used to be ~3 s behind before its first 128-frame report), then the windows
+		// grow to 128 for steadier ones.
+		static int reports = 0;
+		const int window = reports == 0 ? 16 : reports == 1 ? 32 : reports == 2 ? 64 : 128;
+		if (frames >= window)
 		{
+			++reports;
 			const int processX10 = ticks * 10 / frames;
 			// Render: per frame drawn. Logic: Process less the drawing actually done, spread over
 			// every frame - frames skipped drew nothing, so taking a whole render off each would
