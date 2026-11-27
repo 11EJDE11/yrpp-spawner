@@ -1028,22 +1028,24 @@ bool KickAgreement::Handle_Global_Packet(const ExtGlobalPacketType* packet, cons
 	Seen.push_back(key);
 	Broadcast(*packet);
 
+	const auto& kick = packet->Kick;
+
+	// A player asking for its own removal: its game crashed. Every player remembers it, so whoever
+	// decides - another removal may be open now, or the master may change - removes it next (Update).
+	// In a 1v1 too, where there is nobody to agree with: the other player is removed straight away.
+	if (packet->Command == EXT_NET_KICK_REQUEST && kick.ByVote && kick.FromID == kick.TargetID && Valid_House(kick.TargetID)
+		&& kick.TargetID != Me() && !Crashed[kick.TargetID] && CutoffFrame[kick.TargetID] < 0 && Connected(kick.TargetID))
+	{
+		Crashed[kick.TargetID] = true;
+		Debug::Log("[KickAgreement] House %d's game crashed (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
+	}
+
 	if (!Applicable())
 		return true;
-
-	const auto& kick = packet->Kick;
 
 	switch (packet->Command)
 	{
 	case EXT_NET_KICK_REQUEST:
-		// A player asking for its own removal: its game crashed. Every player remembers it, so whoever
-		// decides - another removal may be open now, or the master may change - removes it next.
-		if (kick.ByVote && kick.FromID == kick.TargetID && Valid_House(kick.TargetID) && kick.TargetID != Me()
-			&& !Crashed[kick.TargetID] && CutoffFrame[kick.TargetID] < 0)
-		{
-			Crashed[kick.TargetID] = true;
-			Debug::Log("[KickAgreement] House %d's game crashed (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
-		}
 		if (!Decision.Active && !VotedOut && Valid_House(kick.TargetID) && Valid_House(kick.FromID) && kick.TargetID != Me()
 			&& (kick.TargetID == Master() ? Deputy() : Master()) == Me()
 			&& Connected(kick.TargetID) && Connected(kick.FromID)
@@ -1145,6 +1147,18 @@ void KickAgreement::Update()
 				Start_Decision(house, -1, true);
 			}
 			break;
+		}
+	}
+	else if (SessionClass::IsMultiplayer() && HouseClass::CurrentPlayer && IPXManagerClass::Instance.NumConnections == 1)
+	{
+		// A 1v1: the engine's own removal, as its timeout would do 20 s later.
+		auto& ipx = IPXManagerClass::Instance;
+		const int house = ipx.Connection[0] ? ipx.Connection[0]->ID : -1;
+		if (Valid_House(house) && Crashed[house])
+		{
+			Crashed[house] = false;
+			Debug::Log("[KickAgreement] Removing house %d: its game crashed.\n", house);
+			Kick_Player_Now(0);
 		}
 	}
 
@@ -1260,13 +1274,17 @@ void KickAgreement::Reset()
 
 void KickAgreement::On_Crash()
 {
-	if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !Applicable())
+	auto& ipx = IPXManagerClass::Instance;
+	if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !SessionClass::IsMultiplayer() || !HouseClass::CurrentPlayer
+		|| ipx.NumConnections < 1)
 		return;
 	CrashSent = true;
 
 	// Sent as a vote: the player is gone for sure, so nobody waits to see whether others still hear it.
+	// In a 1v1 it goes to the other player, who removes this one by itself.
 	const int me = Me();
-	const int decider = me == Master() ? Deputy() : Master();
+	const int decider = Applicable() ? (me == Master() ? Deputy() : Master())
+		: ipx.Connection[0] ? ipx.Connection[0]->ID : -1;
 	if (!Valid_House(decider))
 		return;
 
