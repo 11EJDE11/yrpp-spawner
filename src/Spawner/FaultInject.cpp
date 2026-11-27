@@ -23,6 +23,7 @@
 #include "FaultInject.h"
 
 #include <Utilities/Debug.h>
+#include <Unsorted.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -246,9 +247,11 @@ int FaultInject::SendTo(uintptr_t s, const char* buf, int len, int flags, const 
 
 	EnterCriticalSection(&g_lock);
 	const double now = NowMs();
-	if (g_firstSendMs < 0.0)
+	// Event times count from the first send once the game is running (frame 1), not from the
+	// first send during loading, which comes at a different time on every PC.
+	if (g_firstSendMs < 0.0 && Unsorted::CurrentFrame > 0)
 		g_firstSendMs = now;
-	const double t = now - g_firstSendMs;
+	const double t = g_firstSendMs < 0.0 ? -1.0 : now - g_firstSendMs;
 
 	const auto rule = g_rules.find(peerKey);
 	Spec spec = rule != g_rules.end() ? rule->second : g_default;

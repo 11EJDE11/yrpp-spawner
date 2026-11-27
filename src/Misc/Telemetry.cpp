@@ -577,6 +577,16 @@ void Telemetry::OnEventExecuted(const EventClass* pEvent)
 
 	const unsigned int nowMs = timeGetTime();
 	EnterCriticalSection(&g_stateLock);
+	// Orders that will never run: queued on a frame the game has since gone back before (a save
+	// was loaded after a desync), or so long ago they were lost. Left in, every later order would
+	// match an older one and read too long.
+	while (!g_pending.empty() && (g_pending.front().Frame > (int)Unsorted::CurrentFrame
+		|| nowMs - g_pending.front().QueuedMs > 10000u))
+	{
+		g_pending.erase(g_pending.begin());
+		++g_win.Unmatched;
+		++g_total.Unmatched;
+	}
 	// Orders of one house run in the order they were queued; take the oldest of this type, and
 	// count any older ones of other types skipped on the way (dropped or merged by the engine).
 	for (size_t i = 0; i < g_pending.size() && i < 32; ++i)

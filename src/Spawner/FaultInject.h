@@ -33,7 +33,7 @@
 //   Seed=1
 //   Default=delay=0                    ; every destination without its own rule
 //   Port1234=delay=140,jitter=12,loss=1.5,burst=3,dup=0.2
-//   Event1=60,5,outage                 ; at 60 s (after the first send) for 5 s, every destination
+//   Event1=60,5,outage                 ; at 60 s (after the first send in play, frame 1+) for 5 s, every destination
 //   Event2=120,20,delay+250,1234       ; +250 ms to port 1234 only
 //   Event3=200,30,loss=25
 //

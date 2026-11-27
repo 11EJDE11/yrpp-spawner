@@ -324,11 +324,6 @@ namespace
 DesyncDialogOutcomeType DesyncDialogClass::Run()
 {
 	Debug::Log("DesyncDialog: opening on frame %d.\n", Unsorted::CurrentFrame);
-	{
-		char note[64];
-		sprintf_s(note, "frame %d %s", Unsorted::CurrentFrame, IsHostDialog ? "host" : "client");
-		Telemetry::Note("desync_dialog", note);
-	}
 
 	/**
 	 *  Freeze game logic while the dialog is open: with Session.Suspended (which
@@ -362,6 +357,11 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 	ChatBacklog.clear();
 
 	Create_Dialog();
+	{
+		char note[64];
+		sprintf_s(note, "frame %d %s", Unsorted::CurrentFrame, IsHostDialog ? "host" : "client");
+		Telemetry::Note("desync_dialog", note);
+	}
 
 	DesyncDialogOutcomeType outcome;
 	const auto opened_at = std::chrono::steady_clock::now();
