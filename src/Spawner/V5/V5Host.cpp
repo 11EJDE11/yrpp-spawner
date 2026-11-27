@@ -1266,6 +1266,23 @@ namespace
 		return best == 0 ? 0 : std::clamp(std::floor(best), (double)MinFps, (double)g_nominalFps);
 	}
 
+	// What this player's computer alone could keep up with, from its reported costs; 0 = no reports.
+	double SlotFps(const Slot& s)
+	{
+		const double cost = (s.LogicX10 + s.RenderX10) / 10.0;
+		return cost > 0 ? 1000.0 / (cost * CostMargin) : 0;
+	}
+
+	// Behind, with a computer fast enough to clear it by itself at this speed (it skips drawing to
+	// catch up): a network gap left it behind, not its speed, and the game needn't wait for it. In a
+	// chaos test one player or another was always catching up after an outage, and the game stayed
+	// at the catch-up speed for a minute after the slow computer had sped up.
+	bool CatchesUpAlone(const Slot& s, double fps)
+	{
+		const double own = SlotFps(s);
+		return own > 0 && own >= fps * 1.25;
+	}
+
 	void ChangeRate(double fps, double next, Clock::time_point now, const std::string& why, bool notice)
 	{
 		SetRate(next);
@@ -1293,14 +1310,16 @@ namespace
 			if (!s.Active() || s.DisconnectNotified)
 				continue;
 
-			if (s.Behind > 4)
+			const bool alone = CatchesUpAlone(s, fps);
+			if (s.Behind > 4 && !alone)
 				allCaughtUp = false;
 
 			if (s.BehindSampledAt == Clock::time_point {} || now - s.BehindSampledAt >= std::chrono::seconds(3))
 			{
+				// A backlog that grows on a fast computer is frames arriving in a burst after a gap.
 				const bool growing = s.BehindSampledAt != Clock::time_point {} && s.Behind - s.BehindSampled > fps / 4;
 				const bool large = s.Behind > std::max(10.0, fps / 6);
-				if (growing && large && (!struggling || s.Behind > struggling->Behind))
+				if (growing && large && !alone && (!struggling || s.Behind > struggling->Behind))
 					struggling = &s;
 
 				s.BehindSampled = s.Behind;
@@ -1337,7 +1356,7 @@ namespace
 			// Persistently: a burst of frames after a network hitch puts a client briefly behind and
 			// clears within a second; that mustn't slow the game for everyone.
 			const double far = std::max(8.0, fps / 4);
-			if (!s.Active() || s.DisconnectNotified || s.Behind <= far)
+			if (!s.Active() || s.DisconnectNotified || s.Behind <= far || CatchesUpAlone(s, fps))
 			{
 				s.FarBehindSince = {};
 				continue;
