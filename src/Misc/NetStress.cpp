@@ -74,6 +74,7 @@ namespace NetStress
 		wchar_t LeaveName[32];
 		int CrashFrame;
 		wchar_t CrashName[32];
+		int RenderBusyMs; // extra time in each drawn frame (a PC slow at drawing, as most slow PCs are)
 	} Config;
 
 	std::mt19937 Generator;
@@ -99,6 +100,8 @@ namespace NetStress
 		Config.BusyJitterMs = GetPrivateProfileIntA("NetStress", "BusyJitterMs", 0, path);
 		Config.BusyFrom = GetPrivateProfileIntA("NetStress", "BusyFrom", 0, path);
 		Config.BusyTo = GetPrivateProfileIntA("NetStress", "BusyTo", 0x7FFFFFFF, path);
+		// Between BusyFrom and BusyTo too.
+		Config.RenderBusyMs = GetPrivateProfileIntA("NetStress", "RenderBusyMs", 0, path);
 		GetPrivateProfileStringW(L"NetStress", L"LeaveName", L"", Config.LeaveName, (DWORD)std::size(Config.LeaveName),
 			std::wstring(path, path + strlen(path)).c_str());
 		// CrashFrame=F, CrashName=N: player N's game crashes at frame F (an access violation), as a real crash would.
@@ -206,6 +209,25 @@ namespace NetStress
 
 		++BurstsSent;
 	}
+}
+
+// A PC slow at drawing: called inside the timed render (RenderSkip's hook at 0x55D8F2), so the time
+// counts as drawing, and a dropped render drops it too.
+void NetStress_RenderBusy()
+{
+	using namespace NetStress;
+
+	if (!Config.Loaded)
+		LoadConfig();
+
+	const int frame = Unsorted::CurrentFrame;
+	if (Config.RenderBusyMs <= 0 || frame < Config.BusyFrom || frame > Config.BusyTo || !SessionClass::IsMultiplayer())
+		return;
+
+	LARGE_INTEGER f, t0, t;
+	QueryPerformanceFrequency(&f);
+	QueryPerformanceCounter(&t0);
+	do { QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 1000 < (long long)Config.RenderBusyMs * f.QuadPart);
 }
 
 // Main_Loop after the message list update, outside the game logic, where clicks are handled.
