@@ -64,6 +64,9 @@ public:
 	// of a frame. The rung is the first whose MaxAhead covers that.
 	static int OneWayMarginX10;
 
+	// The level follows the fast delivery-delay measure alone, not the engine's slow average too.
+	static bool FastResponse;
+
 	static const int EvaluationIntervalFrames = 256;
 	static const int ChangeCooldownFrames = 256;
 	static const int GoodEvaluationsRequired = 3;

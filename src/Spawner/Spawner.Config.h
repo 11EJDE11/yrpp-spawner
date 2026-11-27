@@ -161,6 +161,7 @@ public:
 	int LatencyAdd;
 	int Level1MaxAhead;
 	int LatencyOneWayMargin;
+	bool LatencyFastResponse;
 	bool FrameAwareGate;
 	bool FastRetransmit;
 	bool RetransmitBackoff;
@@ -198,7 +199,8 @@ public:
 	bool V5Auto;          // start in the lockstep; the game master switches to host-clocked when it's better
 	wchar_t V5Host[20];   // the host's player name
 	bool V5EqualDelay;
-	bool V5SmoothSwitch;  // switching from the lockstep: start early and ease each player into it    // every player's orders are held to the farthest player's round trip
+	bool V5SmoothSwitch;
+	int  V5AutoGainPercent;  // switching from the lockstep: start early and ease each player into it    // every player's orders are held to the farthest player's round trip
 	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
 	int  V5TakeoverSilenceMs;     // no DOWN this long: the others take over from the host (0 = never)
 	int  V5TakeoverSoloSilenceMs; // the same with one player left, who has nobody to agree with
@@ -303,6 +305,7 @@ public:
 		, LatencyAdd { 0 }
 		, Level1MaxAhead { 4 }
 		, LatencyOneWayMargin { -1 }
+		, LatencyFastResponse { false }
 		, FrameAwareGate { true }
 		, FastRetransmit { true }
 		, RetransmitBackoff { true }
@@ -338,6 +341,7 @@ public:
 		, V5Host { L"" }
 		, V5EqualDelay { false }
 		, V5SmoothSwitch { false }
+		, V5AutoGainPercent { 25 }
 		, V5HostDelayMs { -1 }
 		, V5TakeoverSilenceMs { 3000 }
 		, V5TakeoverSoloSilenceMs { 10000 }

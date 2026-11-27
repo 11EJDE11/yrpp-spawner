@@ -495,6 +495,7 @@ void Spawner::InitNetwork()
 		V5HostClocked::TakeoverSoloSilenceMs = pSpawnerConfig->V5TakeoverSoloSilenceMs;
 		V5HostClocked::EqualDelay = pSpawnerConfig->V5EqualDelay;
 		V5::SmoothSwitch = pSpawnerConfig->V5SmoothSwitch;
+		V5HostClocked::AutoGainPercent = std::clamp(pSpawnerConfig->V5AutoGainPercent, 0, 100);
 	}
 
 	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled
@@ -558,6 +559,7 @@ void Spawner::InitNetwork()
 		LatencyLevel::ResponseScale = std::clamp(pSpawnerConfig->LatencyScale, 25, 200);
 		LatencyLevel::ResponseAdd = std::clamp(pSpawnerConfig->LatencyAdd, 0, 30);
 		LatencyLevel::Level1MaxAhead = std::clamp(pSpawnerConfig->Level1MaxAhead, 2, 4);
+		LatencyLevel::FastResponse = pSpawnerConfig->LatencyFastResponse;
 		LatencyLevel::OneWayMarginX10 = pSpawnerConfig->LatencyOneWayMargin < 0 ? -1 : std::clamp(pSpawnerConfig->LatencyOneWayMargin, 0, 100);
 		ProtocolZero::ConnectionTimeoutFloor = pSpawnerConfig->ConnectionTimeoutFloor;
 

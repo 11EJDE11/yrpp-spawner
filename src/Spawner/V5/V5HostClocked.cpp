@@ -53,6 +53,7 @@ int V5HostClocked::HostPeer = -1;
 int V5HostClocked::Players = 0;
 int V5HostClocked::HostDelayMs = -1;
 bool V5HostClocked::EqualDelay = false;
+int V5HostClocked::AutoGainPercent = 25;
 volatile int V5HostClocked::EngineSocket = -1;
 unsigned int V5HostClocked::Diverted = 0;
 bool V5HostClocked::Auto = false;
@@ -719,7 +720,7 @@ namespace
 		// TODO: first guesses, tested only with one far player (150 ms). Tune with more link mixes:
 		// the 50 ms / 25% gain, the 20 and 50 ms allowed for the worst player, and the 10% slow
 		// over two windows.
-		const bool lessDelay = lockMs - bestMean >= std::max(50.0, 0.25 * lockMs) && bestMax <= lockMs + 20;
+		const bool lessDelay = lockMs - bestMean >= std::max(50.0, V5HostClocked::AutoGainPercent / 100.0 * lockMs) && bestMax <= lockMs + 20;
 		const bool lessWaiting = g_slowWindows >= 2 && bestMax <= lockMs + 50;
 
 		Debug::Log("[V5] frame %d: lockstep %0.f ms delay, running %.0f%% slow; host-clocked with house %d: mean %.0f ms, "

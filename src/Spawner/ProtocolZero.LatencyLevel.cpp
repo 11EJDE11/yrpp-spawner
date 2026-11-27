@@ -33,6 +33,7 @@ int LatencyLevel::ResponseScale = 100;
 int LatencyLevel::ResponseAdd = 0;
 int LatencyLevel::Level1MaxAhead = 4;
 int LatencyLevel::OneWayMarginX10 = -1;
+bool LatencyLevel::FastResponse = false;
 int LatencyLevel::TargetMaxAhead = 0;
 
 namespace
