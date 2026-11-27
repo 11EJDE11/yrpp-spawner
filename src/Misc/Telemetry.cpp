@@ -623,6 +623,10 @@ void Telemetry::OnGameLoopFinished()
 {
 	if (!Enabled() || !g_started)
 		return;
+	static bool done = false;
+	if (done)
+		return;
+	done = true;
 
 	auto* me = HouseClass::CurrentPlayer;
 	std::string delayMs, delayFrames;
