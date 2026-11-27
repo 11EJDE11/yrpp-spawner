@@ -27,6 +27,8 @@ void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 
 #include <Spawner/Spawner.h>
 #include <Spawner/ProtocolZero.h>
+#include <Ext/Session/Body.h>
+#include <UI/DesyncDialog.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 
@@ -171,6 +173,33 @@ namespace
 	// A game that switches from the lockstep: the orders kept for V5, and whether it has switched.
 	std::vector<EventClass> g_heldForSwitch;
 	bool g_switched = false;
+
+	// The lockstep's settings while V5's are in force (ApplyEngineSettings).
+	struct LockstepSettings
+	{
+		bool Saved = false;
+		bool ProtocolZero = false;
+		int FrameSendRate = 0;
+		int MaxAhead = 0;
+		int RequestedFPS = 0;
+	};
+	LockstepSettings g_lockstep;
+
+	// Desyncs in a host-clocked game. The sequencer stops its clock and says so in a DESYNC entry
+	// (see V5Host::ResolveDesync*); this player's desync panel opens once for each such pause.
+	bool g_dumped = false;
+	int g_handledPauseId = -1;
+	bool g_desyncPaused = false;   // the clock is stopped for the panels, as far as this player knows
+	int g_pauseClosed = -1;        // the last frame closed before it stopped
+	int g_pauseSeqHouse = -1;      // the house sequencing then
+	constexpr DWORD DesyncWaitMs = 200000; // a little over the sequencer's own 180 s
+
+	// Going host-clocked again after a desync's save was loaded.
+	constexpr int RestartDelayFrames = 300;
+	bool g_restartPending = false;
+	int g_restartHost = -1;
+	int g_restartNotBefore = 0;
+	int g_restartCount = 0;
 
 	// The lockstep's own bookkeeping events, which mean nothing to V5.
 	bool IsLockstepBookkeeping(const EventClass& event)
@@ -413,7 +442,172 @@ namespace
 		}
 	}
 
-	void FailGame(const std::wstring& message);
+	// Ends this player's game: stats are sent, and with box the player is told why.
+	void FailGame(const std::wstring& message, bool box = true);
+
+	// ------------------------------------------------------------- desyncs (host-clocked)
+
+	// The game going on in the stream after a pause is the other side's: a player that splits off keeps
+	// only the frames closed before it.
+	void DropFramesAfter(int frame)
+	{
+		auto& doList = EventClass::DoList;
+		std::vector<EventClass> keep;
+		int dropped = 0;
+		for (int i = 0; i < doList.Count; ++i)
+		{
+			if ((int)doList[i].Frame <= frame)
+				keep.push_back(doList[i]);
+			else
+				++dropped;
+		}
+		doList.Init();
+		for (auto& event : keep)
+			doList.Add(event);
+		if (dropped)
+			Debug::Log("[V5] dropped %d events of frames after %d, the other side's game\n", dropped, frame);
+	}
+
+	/**
+	 *  An even split, and this player's side isn't the one going on in the stream: as each side of an
+	 *  even split does in the lockstep, it plays on alone, and wins unless someone else is left. V5
+	 *  stops here and the game goes back to the engine's frame queue with the lockstep's settings, and
+	 *  every other player's connection is destroyed as for a player who left: Destroy_Connection
+	 *  queues a REMOVEPLAYER for each, which with nobody left to send to the engine executes on this
+	 *  machine alone. The end of the game, its score screen and stats are then the engine's own, the
+	 *  same as when the other players leave a game. No EXIT of the stream is executed here: the
+	 *  sequencer puts them in after the pause, and those frames are dropped.
+	 */
+	void SplitOff()
+	{
+		if (!V5::Active)
+			return;
+
+		const int frame = Unsorted::CurrentFrame;
+		Debug::Log("[V5] out of sync in an even split at frame %d: this side plays on alone\n", frame);
+		{
+			char note[64];
+			sprintf_s(note, "frame %d pause closed %d", frame, g_pauseClosed);
+			Telemetry::Note("v5_split", note);
+		}
+
+		g_endReason = "split: out of sync, the others left";
+		if (g_pauseClosed >= 0)
+			DropFramesAfter(g_pauseClosed);
+
+		// This player's machine can't be the sequencer here: the side going on is the sequencer's.
+		V5::Shutdown(4);
+		V5::RestoreEngineSettings();
+
+		// The order codec starts again from no reused unit lists, as a new game does.
+		std::memset(reinterpret_cast<void*>(0xAFA338), 0, 8 * sizeof(int)); // SendPacketTheirFrames
+		std::memset(reinterpret_cast<void*>(0xAFA42C), 0, 8 * sizeof(int)); // SendPacketMyFrames
+
+		std::vector<int> others;
+		for (int i = 1; i < NodeNameType::Array.Count; ++i)
+		{
+			if (NodeNameType::Array[i] && NodeNameType::Array[i]->HouseIndex >= 0)
+				others.push_back(NodeNameType::Array[i]->HouseIndex);
+		}
+		for (const int id : others)
+			SessionClass::Destroy_Connection(id, -1);
+		SessionExt::Update_Master_After_Player_Removal();
+
+		Print(L"V5: the game went out of sync with no majority. Your side plays on without the others.", 0);
+	}
+
+	// Leaving after a desync, with no message box of V5's: the desync dialog's are shown instead.
+	void EndAfterDesync(const char* reason)
+	{
+		g_endReason = reason;
+		FailGame(Widen(reason), false);
+	}
+
+	/**
+	 *  The sequencer stopped its clock for a desync. This player's desync panel decides, as in the
+	 *  lockstep (DesyncDialog::Handle_V5_Desync); this does what that means in V5. Anything that
+	 *  changes the game goes through the stream: the houses leaving it are given EXITs by the
+	 *  sequencer, on the decision of the panel of the machine running it.
+	 */
+	void OnDesyncPause(int frame, const std::vector<int>& houses, const std::vector<unsigned int>& crcs, uint32_t survivors)
+	{
+		{
+			char note[96];
+			sprintf_s(note, "frame %d pause %d survivors %08X at frame %d", frame, g_handledPauseId, survivors,
+				(int)Unsorted::CurrentFrame);
+			Telemetry::Note("v5_desync_pause", note);
+		}
+		DrainNetLog();
+
+		uint32_t removed = 0;
+		for (const int h : houses)
+		{
+			if (h >= 0 && h < 32 && !((survivors >> h) & 1))
+				removed |= 1u << h;
+		}
+
+		const auto action = DesyncDialog.Handle_V5_Desync(frame, houses.data(), crcs.data(), (int)houses.size(), survivors);
+
+		static const char* const names[] = { "none", "continue", "removed", "split", "quit", "load" };
+		{
+			char note[96];
+			sprintf_s(note, "%s frame %d removed %08X%s", names[action], (int)Unsorted::CurrentFrame, removed,
+				V5HostClocked::IsSequencer() ? " sequencer" : "");
+			Telemetry::Note("v5_desync_outcome", note);
+		}
+		Debug::Log("[V5] desync panel: %s (houses leaving the stream %08X)\n", names[action], removed);
+
+		switch (action)
+		{
+		case DESYNC_V5_NONE:
+			break;
+
+		case DESYNC_V5_LOAD:
+			// The clock stays stopped; V5 stops on every machine before the load (StopForReload).
+			V5HostClocked::ResolveDesyncLoad();
+			break;
+
+		case DESYNC_V5_CONTINUE:
+			V5HostClocked::ResolveDesyncContinue(removed);
+			break;
+
+		case DESYNC_V5_REMOVED:
+			// The others go on first, if this machine sequences; it hands the sequencer over as it leaves.
+			V5HostClocked::ResolveDesyncContinue(removed);
+			EndAfterDesync("removed: out of sync");
+			DesyncDialog.Leave_Removed();
+			break;
+
+		case DESYNC_V5_SPLIT:
+			V5HostClocked::ResolveDesyncContinue(removed);
+			SplitOff();
+			break;
+
+		case DESYNC_V5_QUIT:
+		default:
+			// Leaving the panel: the others are still deciding, and if this machine sequences, the
+			// stopped clock and their decision go to the player it hands over to.
+			EndAfterDesync(DesyncDialog.Is_Quit_Pending() ? "left: couldn't load the save" : "left: out of sync");
+			if (DesyncDialog.Is_Quit_Pending())
+				DesyncDialog.Leave_Reload_Failed();
+			else
+				DesyncDialog.Send_Sign_Off();
+			break;
+		}
+
+		DrainNetLog();
+	}
+
+	// The others are going back to a save this player can't load.
+	bool LeaveIfReloadFailed()
+	{
+		if (!DesyncDialog.Is_Quit_Pending() || g_failed)
+			return false;
+
+		EndAfterDesync("left: couldn't load the save");
+		DesyncDialog.Leave_Reload_Failed();
+		return true;
+	}
 
 	// ------------------------------------------------------------- control messages
 
@@ -442,7 +636,8 @@ namespace
 	void HandleCtrl()
 	{
 		V5Net::Ctrl ctrl;
-		while (V5Net::PopCtrl(ctrl))
+		// Not once the game has ended here, or V5 has handed it back to the engine.
+		while (V5::Active && !g_failed && V5Net::PopCtrl(ctrl))
 		{
 			const auto& p = ctrl.Payload;
 			switch (ctrl.Type)
@@ -480,6 +675,8 @@ namespace
 				const int n = p[4];
 				std::string line = "[V5] DESYNC reported by server at frame " + std::to_string(frame) + ":";
 				uint32_t mine = 0;
+				std::vector<int> houses;
+				std::vector<unsigned int> crcs;
 				for (int i = 0; i < n && 5 + (i + 1) * 5 <= (int)p.size(); ++i)
 				{
 					const uint8_t slot = p[5 + i * 5];
@@ -490,24 +687,59 @@ namespace
 					line += part;
 					if (slot == V5::Slot)
 						mine = crc;
+					houses.push_back(slot);
+					crcs.push_back(crc);
 				}
+
+				// A host-clocked game's sequencer has stopped its clock for the desync panels: a trailer
+				// of the flag 1, the pause's id, the houses going on, its house and the last frame closed.
+				const size_t trailer = 5 + (size_t)n * 5;
+				const bool paused = p.size() >= trailer + 11 && (p[trailer] & 1) != 0;
+				if (paused)
+					line += " (the clock is stopped for the desync panels)";
+
 				Debug::Log("%s\n", line.c_str());
-				Print(L"V5: out of sync detected at frame " + std::to_wstring(frame) + L" - writing sync log", 0);
+				if (!paused)
+					Print(L"V5: out of sync detected at frame " + std::to_wstring(frame) + L" - writing sync log", 0);
 
 				if (g_desyncFrame < 0)
 					g_desyncFrame = frame;
 				Telemetry::OnDesync(frame, "v5", (int)mine);
 
-				static bool dumped = false;
-				if (!dumped)
+				if (!g_dumped)
 				{
-					dumped = true;
+					g_dumped = true;
 					SyncDump(frame, mine);
+				}
+
+				if (paused && V5HostClocked::Enabled && p[trailer + 1] != g_handledPauseId)
+				{
+					g_handledPauseId = p[trailer + 1];
+					uint32_t survivors;
+					std::memcpy(&survivors, &p[trailer + 2], 4);
+					g_pauseSeqHouse = p[trailer + 6] == 0xFF ? -1 : p[trailer + 6];
+					std::memcpy(&g_pauseClosed, &p[trailer + 7], 4);
+					g_desyncPaused = true;
+
+					OnDesyncPause(frame, houses, crcs, survivors);
+
+					// The game ended here, or went back to the engine, or a save is loaded before the next frame.
+					if (g_failed || !V5::Active || DesyncDialog.Has_Pending_Reload())
+						return;
 				}
 				break;
 			}
 			case 5: // removed (out of sync with the majority)
 			{
+				// A host-clocked game's side of an even split that isn't going on in the stream plays
+				// on alone (this player's panel normally did that already).
+				if (p.size() >= 2 && p[0] == V5::Slot && p[1] == 1)
+				{
+					Debug::Log("[V5] the sequencer goes on without us: our side of an even split plays on alone\n");
+					SplitOff();
+					return;
+				}
+
 				if (!p.empty() && p[0] == V5::Slot)
 				{
 					Debug::Log("[V5] the server removed us: out of sync with the majority\n");
@@ -593,7 +825,7 @@ namespace
 		return map;
 	}
 
-	void FailGame(const std::wstring& message)
+	void FailGame(const std::wstring& message, bool box)
 	{
 		if (g_failed)
 			return;
@@ -604,7 +836,8 @@ namespace
 		Telemetry::Note("v5_fail", Narrow(message.c_str()).c_str());
 		DrainNetLog();
 		SendStatisticsOnNetworkAbort();
-		WWMessageBox::Instance.Process(message.c_str(), L"OK", nullptr, nullptr);
+		if (box)
+			WWMessageBox::Instance.Process(message.c_str(), L"OK", nullptr, nullptr);
 		Game::IsActive = false;
 		V5::Shutdown(2);
 	}
@@ -772,6 +1005,31 @@ namespace
 
 // ================================================================= public
 
+namespace
+{
+	// What a V5 session keeps on the game thread; a host-clocked game can have more than one (V5 is
+	// started again after a desync's save was loaded).
+	void ResetSession()
+	{
+		g_barrierDone = false;
+		g_failed = false;
+		g_lastInjected = -1;
+		g_nextLogFrame = 0;
+		g_lastExecuted = -1;
+		g_behind = 0;
+		g_catchingUp = false;
+		g_startRefused.clear();
+		g_endReason.clear();
+		g_heldForSwitch.clear();
+		g_switched = false;
+		g_dumped = false;
+		g_handledPauseId = -1;
+		g_desyncPaused = false;
+		g_pauseClosed = -1;
+		g_pauseSeqHouse = -1;
+	}
+}
+
 void V5::Init()
 {
 	if (!Enabled || Active)
@@ -787,10 +1045,7 @@ void V5::Init()
 
 		remove("V5Stats.ini");
 		Active = true;
-		g_barrierDone = false;
-		g_failed = false;
-		g_lastInjected = -1;
-		g_nextLogFrame = 0;
+		ResetSession();
 		DrainNetLog();
 		Debug::Log("[V5] enabled: host-clocked, %s, buffer %d frame(s)\n",
 			V5HostClocked::IsHost ? "this player is the host" : "through the connection to the host", BufferFrames);
@@ -817,10 +1072,7 @@ void V5::Init()
 
 	Active = true;
 	RelayActive = true;
-	g_barrierDone = false;
-	g_failed = false;
-	g_lastInjected = -1;
-	g_nextLogFrame = 0;
+	ResetSession();
 	DrainNetLog();
 	Debug::Log("[V5] enabled: server %s:%d game %08X slot %d buffer %d frame(s)\n", ServerIp, ServerPort, GameId, Slot, BufferFrames);
 }
@@ -832,6 +1084,15 @@ bool V5::Running()
 
 void V5::ApplyEngineSettings()
 {
+	if (!g_lockstep.Saved)
+	{
+		g_lockstep.Saved = true;
+		g_lockstep.ProtocolZero = ProtocolZero::Enable;
+		g_lockstep.FrameSendRate = Game::Network::FrameSendRate;
+		g_lockstep.MaxAhead = Game::Network::MaxAhead;
+		g_lockstep.RequestedFPS = Game::Network::RequestedFPS;
+	}
+
 	// The whole of Queue_AI_Multiplayer is replaced, so none of the latency machinery runs. The
 	// frame rate is fixed for the game: it is sync-critical and only the sequencer's clock varies
 	// the pace. Set on every machine at the same frame, so the game stays in step.
@@ -840,6 +1101,88 @@ void V5::ApplyEngineSettings()
 	Game::Network::MaxAhead = 2;
 	const int speed = Spawner::GetConfig()->GameSpeed;
 	Game::Network::RequestedFPS = speed <= 0 ? 60 : speed == 1 ? 45 : 60 / speed;
+}
+
+void V5::RestoreEngineSettings()
+{
+	if (!g_lockstep.Saved)
+		return;
+
+	// Sync-critical too, like V5's: set on every machine before the same load, or on one machine
+	// that leaves the game the others go on with.
+	g_lockstep.Saved = false;
+	ProtocolZero::Enable = g_lockstep.ProtocolZero;
+	ProtocolZero::NextSendFrame = -1;
+	Game::Network::FrameSendRate = g_lockstep.FrameSendRate;
+	Game::Network::MaxAhead = g_lockstep.MaxAhead;
+	Game::Network::RequestedFPS = g_lockstep.RequestedFPS;
+	Debug::Log("[V5] the lockstep's settings are back: protocol %s, send rate %d, MaxAhead %d, %d fps\n",
+		g_lockstep.ProtocolZero ? "zero" : "2", g_lockstep.FrameSendRate, g_lockstep.MaxAhead, g_lockstep.RequestedFPS);
+}
+
+void V5::StopForReload()
+{
+	if (!Active)
+		return;
+
+	const bool wasRunning = Running();
+	const int frame = Unsorted::CurrentFrame;
+	const int host = g_pauseSeqHouse >= 0 ? g_pauseSeqHouse : V5HostClocked::CurrentHostHouse();
+
+	Debug::Log("[V5] stopping at frame %d for the desync's load (%s); the loaded game starts in the lockstep\n", frame,
+		wasRunning ? "V5 was running" : "V5 hadn't taken over yet");
+	{
+		char note[64];
+		sprintf_s(note, "frame %d host %d", frame, host);
+		Telemetry::Note("v5_stop_for_load", note);
+	}
+
+	Active = false;
+	HasRun = false;
+	DrainNetLog();
+	V5Net::Stop(3);
+	if (V5HostClocked::Enabled)
+		V5HostClocked::StopForReload();
+	RestoreEngineSettings();
+	g_heldForSwitch.clear();
+
+	g_restartPending = V5HostClocked::Enabled && host >= 0;
+	g_restartHost = host;
+	g_restartNotBefore = wasRunning ? 0 : StartFrame;
+}
+
+void V5::AfterReload()
+{
+	if (!g_restartPending)
+		return;
+	g_restartPending = false;
+
+	// Every machine has loaded the same save, so this is the same frame everywhere. The lockstep runs
+	// until then, and hands over as a game switching from it does (BeforeSwitch, SwitchFromLockstep).
+	const int frame = Unsorted::CurrentFrame;
+	const int start = std::max(frame + RestartDelayFrames, g_restartNotBefore);
+
+	if (!V5HostClocked::PrepareRestart(g_restartHost))
+	{
+		Debug::Log("[V5] the loaded game stays in the lockstep\n");
+		Telemetry::Note("v5_restart_failed", "the host's player is gone");
+		return;
+	}
+
+	StartFrame = start;
+	++g_restartCount;
+	Init();
+	if (!Active)
+	{
+		Debug::Log("[V5] couldn't start V5 again; the loaded game stays in the lockstep\n");
+		Telemetry::Note("v5_restart_failed", "the transport didn't start");
+		return;
+	}
+
+	Debug::Log("[V5] loaded at frame %d: host-clocked again from frame %d with house %d sequencing\n", frame, start, g_restartHost);
+	char note[64];
+	sprintf_s(note, "loaded %d start %d host %d", frame, start, g_restartHost);
+	Telemetry::Note("v5_restart_scheduled", note);
 }
 
 void V5::BeforeSwitch()
@@ -890,6 +1233,13 @@ void V5::QueueAI()
 		g_barrierDone = true;
 		V5::HasRun = true;
 		g_lastExecuted = frame - 1;
+
+		if (g_restartCount > 0)
+		{
+			char note[64];
+			sprintf_s(note, "frame %d", frame);
+			Telemetry::Note("v5_resumed", note);
+		}
 	}
 
 	V5Net::ReportCrc(frame, EventClass::CurrentFrameCRC);
@@ -910,9 +1260,17 @@ void V5::QueueAI()
 		const DWORD start = timeGetTime();
 		DWORD lastNotice = start;
 		bool noticed = false;
+		bool pausedWait = g_desyncPaused;
+		// A desync panel opened while waiting counts as no time waited.
+		DWORD timeoutFrom = start;
 
 		while (V5Net::ClosedThrough() < frame)
 		{
+			// A save the game master chose after a desync is loaded before the next frame; this one
+			// is thrown away with the timeline. One this player can't load means leaving.
+			if (DesyncDialog.Has_Pending_Reload() || LeaveIfReloadFailed())
+				return;
+
 			const auto state = V5Net::GetState();
 			if (state == V5Net::State::Ended || state == V5Net::State::Failed)
 			{
@@ -929,14 +1287,16 @@ void V5::QueueAI()
 				lastNotice = now;
 				noticed = true;
 				const auto s = V5Net::GetStats();
-				Debug::Log("[V5] stalled %lums at frame %d (closed %d, last DOWN %dms ago, rtt %d)\n",
-					waited, frame, s.ClosedThrough, s.LastDownAgeMs, s.RttMs);
-				Print(L"V5: waiting for the server (your connection)...", 0);
+				Debug::Log("[V5] stalled %lums at frame %d (closed %d, last DOWN %dms ago, rtt %d)%s\n",
+					waited, frame, s.ClosedThrough, s.LastDownAgeMs, s.RttMs, g_desyncPaused ? " for the desync panels" : "");
+				Print(g_desyncPaused ? L"V5: the game is stopped: it went out of sync, and the players are deciding what to do..."
+					: L"V5: waiting for the server (your connection)...", 0);
 			}
 
 			// A host-clocked game's host removes a player it hasn't heard for 30 s, and says so if it
-			// hears it again; as long without frames means the host has gone.
-			if (waited >= (V5HostClocked::Enabled ? 30000u : 120000u))
+			// hears it again; as long without frames means the host has gone. Its clock stops for the
+			// desync panels for up to 180 s.
+			if (now - timeoutFrom >= (!V5HostClocked::Enabled ? 120000u : g_desyncPaused ? DesyncWaitMs : 30000u))
 			{
 				FailGame(L"V5: lost connection to the server.");
 				return;
@@ -947,29 +1307,56 @@ void V5::QueueAI()
 			DrainNetLog();
 
 			// A host-clocked game's host stops closing frames when it hands over, and says who the
-			// new host is in a control entry: it has to be read while waiting, too.
+			// new host is in a control entry: it has to be read while waiting, too. So does the DESYNC
+			// that stops its clock for the desync panels.
 			if (V5HostClocked::Enabled)
+			{
+				const int pauseBefore = g_handledPauseId;
 				HandleCtrl();
+				if (g_failed || DesyncDialog.Has_Pending_Reload())
+					return;
+				if (g_handledPauseId != pauseBefore)
+					timeoutFrom = timeGetTime();
+				// This side of an even split plays on alone: the frame is the engine's.
+				if (!V5::Active)
+					break;
+				pausedWait |= g_desyncPaused;
+			}
 		}
 
 		const DWORD stalled = timeGetTime() - start;
-		g_gateWaitMs += stalled;
-		if (stalled >= StallThresholdMs)
+		// Time stopped for the desync panels isn't the network's.
+		if (V5::Active && !pausedWait)
 		{
-			++g_stallCount;
-			g_totalStallMs += stalled;
-			g_windowStallMs += stalled;
+			g_gateWaitMs += stalled;
+			if (stalled >= StallThresholdMs)
+			{
+				++g_stallCount;
+				g_totalStallMs += stalled;
+				g_windowStallMs += stalled;
+			}
+			if (stalled > g_longestStallMs)
+				g_longestStallMs = stalled;
 		}
-		if (stalled > g_longestStallMs)
-			g_longestStallMs = stalled;
 		if (noticed || stalled >= 250)
 			Debug::Log("[V5] stall ended after %lums at frame %d\n", stalled, frame);
 	}
 
+	// Frames close again after a pause (a player that was behind executes those before it first).
+	if (V5::Active && g_desyncPaused && frame > g_pauseClosed)
+		g_desyncPaused = false;
+
 	// Unpack every closed frame we have not unpacked yet, ours included, bounded so a long
 	// catch-up cannot overfill the DoList.
-	InjectFrames(frame + 900);
-	HandleCtrl();
+	if (V5::Active)
+	{
+		InjectFrames(frame + 900);
+		HandleCtrl();
+	}
+
+	// The game ended here after a desync, or a save is loaded before the next frame.
+	if (g_failed || DesyncDialog.Has_Pending_Reload() || LeaveIfReloadFailed())
+		return;
 
 	// The replay recorder's steps from Queue_AI_Multiplayer, which this replaces.
 	ReplaySystem::ExternalQueue_BeforeExecute();

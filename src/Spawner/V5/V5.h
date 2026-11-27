@@ -71,6 +71,15 @@ public:
 	// The engine settings V5 runs with in place of the lockstep's latency machinery: at the start,
 	// or at the switch.
 	static void ApplyEngineSettings();
+	// The lockstep's settings, as they were before ApplyEngineSettings, for a game handed back to it.
+	static void RestoreEngineSettings();
+
+	// Going back to a save after a desync in a host-clocked game (DesyncDialog's reload). Before the
+	// load V5 stops on every machine and the lockstep's settings come back, so the loaded game starts
+	// in the lockstep through the engine's handshake for a loaded game; once it is set up, V5 is set to
+	// take over again a few seconds in, with the same host, as a game switching from the lockstep does.
+	static void StopForReload();
+	static void AfterReload();
 
 	static void Init();
 	static void QueueAI();

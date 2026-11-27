@@ -74,4 +74,20 @@ namespace V5HostClocked
 	void NoteHouses();
 
 	void DrainLog();
+
+	// Desyncs (see V5Host::ResolveDesync*): this machine runs the sequencer, and its desync panel's
+	// decision, which the sequencer waits for with its clock stopped.
+	bool IsSequencer();
+	bool ResolveDesyncContinue(uint32_t removedHouses);
+	bool ResolveDesyncLoad();
+
+	// The house sequencing now, as this machine follows it; -1 if none.
+	int CurrentHostHouse();
+
+	// Going back to a save after a desync: every machine stops V5 (the sequencer without handing it
+	// over, as everyone stops) before the load, and the loaded game starts in the lockstep. V5 is
+	// started again a few seconds into it, with hostHouse sequencing, as a game switching from the
+	// lockstep does. False if it can't be (that house's player is gone).
+	void StopForReload();
+	bool PrepareRestart(int hostHouse);
 }

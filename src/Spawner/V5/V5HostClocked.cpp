@@ -54,7 +54,16 @@ bool V5HostClocked::Auto = false;
 namespace
 {
 	constexpr uint32_t Magic = 0x31354E43; // "CN51", V5Net's and V5Host's
-	constexpr uint32_t GameId = 0x484F5354; // "HOST": there is one game, the one being played
+	constexpr uint32_t BaseGameId = 0x484F5354; // "HOST": there is one game, the one being played
+
+	// One more each time V5 starts again in the game (after a desync's save was loaded), the same on
+	// every machine. Every V5 datagram carries the game id after its type, so one of an earlier
+	// session that turns up late is told apart and dropped.
+	uint32_t g_session = 0;
+	uint32_t GameId() { return BaseGameId + g_session; }
+
+	// V5 is being started again after a load: everyone is in the game already.
+	bool g_restart = false;
 
 	// The tunnel's buffer is 1024 bytes and the hardened build's header takes 8 of them.
 	constexpr int MaxDatagram = 1000;
@@ -123,12 +132,12 @@ namespace
 	V5Host::Config HostConfig()
 	{
 		V5Host::Config host;
-		host.GameId = GameId;
+		host.GameId = GameId();
 		host.ExpectedPlayers = V5HostClocked::Players;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
 		host.MaxDatagram = MaxDatagram - TermTrailer;
 		// A game switching mid-way has everyone in it already: those who don't answer soon are gone.
-		host.StartBarrierSeconds = V5HostClocked::Auto ? 20 : 120;
+		host.StartBarrierSeconds = V5HostClocked::Auto || g_restart ? 20 : 120;
 		return host;
 	}
 
@@ -224,7 +233,7 @@ bool V5HostClocked::Start()
 		return false;
 
 	V5Net::Config client;
-	client.GameId = GameId;
+	client.GameId = GameId();
 	client.Send = IsHost ? LocalClientSend : ClientSend;
 	client.MaxDatagram = MaxDatagram;
 	return V5Net::Start(client);
@@ -269,6 +278,74 @@ void V5HostClocked::Stop()
 	DrainLog();
 }
 
+void V5HostClocked::StopForReload()
+{
+	// Every player stops at once, so there is nobody to hand the sequencer over to.
+	if (V5Host::IsRunning())
+	{
+		Debug::Log("[V5] the sequencer on this machine stops for the load\n");
+		V5Host::Stop();
+	}
+	DrainLog();
+
+	// Whatever of this session is still on its way is for nobody now.
+	++g_session;
+}
+
+int V5HostClocked::CurrentHostHouse()
+{
+	if (!Enabled)
+		return -1;
+	return IsHost ? MyHouse() : HouseOfPeer(HostPeer);
+}
+
+bool V5HostClocked::PrepareRestart(int hostHouse)
+{
+	if (!Enabled || hostHouse < 0)
+		return false;
+
+	const bool isHost = hostHouse == MyHouse();
+	const int hostPeer = isHost ? -1 : PeerOfHouse(hostHouse);
+	if (!isHost && hostPeer < 0)
+	{
+		Debug::Log("[V5] can't go host-clocked again: house %d isn't a player this machine knows\n", hostHouse);
+		return false;
+	}
+
+	IsHost = isHost;
+	HostPeer = hostPeer;
+	g_hostTerm = 1;
+	g_restart = true;
+	// The sequencer waits for the players still connected now.
+	Players = (int)IPXManagerClass::Instance.NumConnections + 1;
+	Debug::Log("[V5] host-clocked again with house %d sequencing (%s), %d players, session %u\n", hostHouse,
+		IsHost ? "this player" : ("peer " + std::to_string(HostPeer)).c_str(), Players, g_session);
+	return true;
+}
+
+bool V5HostClocked::IsSequencer()
+{
+	return Enabled && V5Host::IsRunning();
+}
+
+bool V5HostClocked::ResolveDesyncContinue(uint32_t removedHouses)
+{
+	if (!Enabled || !V5Host::IsRunning())
+		return false;
+	const bool resolved = V5Host::ResolveDesyncContinue(removedHouses);
+	DrainLog();
+	return resolved;
+}
+
+bool V5HostClocked::ResolveDesyncLoad()
+{
+	if (!Enabled || !V5Host::IsRunning())
+		return false;
+	const bool resolved = V5Host::ResolveDesyncLoad();
+	DrainLog();
+	return resolved;
+}
+
 bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 {
 	if (!Enabled || len < 5)
@@ -280,6 +357,14 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 		return false;
 
 	const auto* data = reinterpret_cast<const uint8_t*>(datagram);
+
+	// Every V5 message has the game id after its type. One of an earlier V5 session in this game (V5
+	// was stopped for a desync's load and started again) is V5's, but for nobody now.
+	uint32_t gameId = 0;
+	if (len >= 9)
+		std::memcpy(&gameId, data + 5, sizeof(gameId));
+	if (gameId != GameId())
+		return true;
 
 	// The host handing the sequencer to this player.
 	// Only while this player's own game runs: a machine whose game has ended can't sequence.

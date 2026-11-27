@@ -536,6 +536,61 @@ namespace
 		FaultInject::SendTo((uintptr_t)s, reinterpret_cast<const char*>(buf), w.len, 0, &g_server, sizeof(g_server), FaultInject::ServerKey);
 	}
 
+	// Everything of a session, so a transport started again in the same game (host-clocked, after a
+	// desync's save was loaded) starts as the first did.
+	void ResetState()
+	{
+		g_helloSet = false;
+		g_house = 0;
+		g_startFrame = 0;
+		g_scenarioCrc = 0;
+		g_contentKey = 0;
+		g_fps = 60;
+		g_slotHouses.clear();
+		g_name.clear();
+		g_ready = false;
+
+		g_state = V5Net::State::Connecting;
+		g_error.clear();
+		g_baseFrame = 0;
+		g_serverFps = 0;
+
+		g_closedThrough = -1;
+		g_gotFirstDown = false;
+		g_frames.clear();
+		g_highestDownSeq = 0;
+		g_downRecv = 0;
+		g_downLost = 0;
+		g_downDup = 0;
+		g_lastServerTime = 0;
+		g_lastServerTimeAt = 0;
+		g_lastDownAt = 0;
+		g_rttMs = -1;
+		g_ctrls.clear();
+		g_seenCtrlIds.clear();
+
+		g_upSeq = 0;
+		g_nextCmdSeq = 1;
+		g_unacked.clear();
+		g_commandsQueued = 0;
+		g_commandsAcked = 0;
+		g_crcs.clear();
+		g_execFrame = 0;
+		g_behind = 0;
+		g_logicX10 = 0;
+		g_renderX10 = 0;
+		g_upFlags = 0;
+		g_lastUpAt = 0;
+		g_lastHelloAt = 0;
+		g_upSent = 0;
+		g_bytesUp = 0;
+		g_bytesDown = 0;
+		g_anomalies = 0;
+
+		g_rejoining = false;
+		g_rejoinedFrom = 0;
+	}
+
 	DWORD WINAPI NetThread(LPVOID)
 	{
 		uint8_t buf[2048];
@@ -604,6 +659,11 @@ bool V5Net::Start(const Config& config)
 {
 	if (g_running.load())
 		return true;
+
+	{
+		std::lock_guard<std::mutex> lock(g_lock);
+		ResetState();
+	}
 
 	if (config.Send != nullptr)
 	{

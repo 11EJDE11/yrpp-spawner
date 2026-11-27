@@ -79,6 +79,11 @@ namespace
 	constexpr int CopySpacingMs = 6;
 	constexpr int DisconnectSeconds = 30;
 	constexpr int MinFps = 15;
+	// How long the clock stays stopped for the players' desync panels before the sequencer decides
+	// by itself, as it did before there were panels.
+	constexpr int DesyncPauseSeconds = 180;
+	// The DESYNC entry of a pause says so in a trailer after the CRCs.
+	constexpr uint8_t DesyncFlagPaused = 0x01;
 	// Over a frame's reported cost (Process + drawing every frame) when picking the game speed.
 	// The lockstep ran a 20 ms-Process PC at 44 fps (22.7 ms a frame), the same as that PC's
 	// full reported cost, so none: matching it, not running slower.
@@ -239,6 +244,16 @@ namespace
 	int g_lastComparedFrame = -1;
 	int g_desyncCount = 0;
 	int g_firstDesyncFrame = -1;
+
+	// A desync every active player has reported: the clock is stopped until the host machine's
+	// desync panel resolves it (V5Host::ResolveDesync*), or DesyncPauseSeconds pass.
+	bool g_paused = false;
+	uint8_t g_pauseId = 0;             // one more for each pause, so a client opens one panel per pause
+	int g_pauseFrame = -1;             // the frame that went out of sync
+	bool g_pauseLoadChosen = false;    // the players go back to a save: the clock stays stopped
+	Clock::time_point g_pausedAt {};
+	Clock::time_point g_lastPausedDown {};
+	std::vector<std::pair<uint32_t, uint32_t>> g_pauseGroups; // crc -> houses (bit mask) at the pause
 
 	std::vector<Ctrl> g_ctrls;
 	uint16_t g_nextCtrlId = 1;
@@ -1069,47 +1084,82 @@ namespace
 			// Who is in the minority is decided on a frame everyone reported: with one CRC lost a
 			// 3-player desync would look like one with no majority. A game out of sync stays out of
 			// sync, so the next whole frame decides.
-			if (reported.size() < active.size())
+			if (reported.size() < active.size() || g_paused || g_desyncEnded)
 				continue;
 
-			// With three or more players and a clear majority, the majority's game is the real
-			// one: remove the players who left it, so everyone else can keep playing. They no longer
-			// count, so a later desync among the rest is decided the same way.
-			const auto largest = std::max_element(groups.begin(), groups.end(),
-				[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
-			if (reported.size() < 3 || largest->second.size() * 2 <= reported.size())
+			// Every player's desync panel decides what happens, as in the lockstep: the clock stops
+			// here, and the players are told in a DESYNC entry that says so, with the houses whose
+			// game goes on in the stream. Those are the largest group that agrees; with no single
+			// largest, the one this machine's player is in if it is one of them (the others carry on
+			// alone, as in the lockstep), or else the one with the lowest house.
+			const Slot* pLocal = SlotOfPeer(V5Host::LocalPeer);
+			const int localHouse = pLocal ? pLocal->House : -1;
+			size_t best = 0;
+			for (auto& [crc, houses] : groups)
+				best = std::max(best, houses.size());
+			const std::vector<int>* pSurvivors = nullptr;
+			int tied = 0;
+			for (auto& [crc, houses] : groups)
+				tied += houses.size() == best ? 1 : 0;
+			for (auto& [crc, houses] : groups)
 			{
-				// No game is the real one, and the players' orders would go on into games that differ:
-				// it ends for everyone, as the lockstep's out-of-sync message ends it.
-				// TODO: rather than ending it, either have everyone load the last save all reported,
-				// as the desync dialog does in the lockstep (needs MP saves and a reload that work in
-				// V5), or switch the game back to the lockstep and let the desync dialog handle it
-				// (needs a V5 -> lockstep switch).
-				if (!g_desyncEnded)
+				if (houses.size() != best)
+					continue;
+				const bool hasLocal = std::find(houses.begin(), houses.end(), localHouse) != houses.end();
+				if (tied == 1 || hasLocal)
 				{
-					g_desyncEnded = true;
-					LogF("Ending the game: out of sync at frame %d with no majority", f);
-					AddCtrl(CtrlDesyncEnd, { }, 240);
+					pSurvivors = &houses;
+					break;
 				}
+				if (!pSurvivors || *std::min_element(houses.begin(), houses.end()) < *std::min_element(pSurvivors->begin(), pSurvivors->end()))
+					pSurvivors = &houses;
 			}
-			else
+
+			uint32_t survivors = 0;
+			for (int h : *pSurvivors)
+				survivors |= h >= 0 && h < 32 ? 1u << h : 0;
+
+			g_pauseGroups.clear();
+			for (auto& [crc, houses] : groups)
 			{
-				for (auto& [crc, houses] : groups)
-				{
-					if (crc == largest->first)
-						continue;
-					for (int h : houses)
-					{
-						Slot& slot = g_slots[h];
-						LogF("Removing house %d '%s': out of sync with the majority since frame %d", h, slot.Name.c_str(), f);
-						AddCtrl(CtrlRemoved, { (uint8_t)h }, 240);
-						ExitSlot(slot, "went out of sync and was removed", true);
-						slot.FarewellUntil = Clock::now() + std::chrono::seconds(4);
-					}
-				}
+				uint32_t mask = 0;
+				for (int h : houses)
+					mask |= h >= 0 && h < 32 ? 1u << h : 0;
+				g_pauseGroups.emplace_back(crc, mask);
 			}
+
+			g_paused = true;
+			g_pauseLoadChosen = false;
+			g_pauseFrame = f;
+			g_pausedAt = Clock::now();
+			if (++g_pauseId == 0)
+				g_pauseId = 1;
+			LogF("PAUSE at frame %d (closed through %d, pause %u): out of sync, waiting for the players' desync panels; "
+				"the houses %08X go on", f, g_closedThrough, g_pauseId, survivors);
+
+			std::vector<uint8_t> payload(4 + 1 + reported.size() * 5 + 1 + 1 + 4 + 1 + 4);
+			Writer w { payload.data(), (int)payload.size() };
+			w.U32((uint32_t)f);
+			w.U8((uint8_t)reported.size());
+			for (auto& [house, crc] : reported)
+			{
+				w.U8((uint8_t)house);
+				w.U32(crc);
+			}
+			w.U8(DesyncFlagPaused);
+			w.U8(g_pauseId);
+			w.U32(survivors);
+			w.U8(localHouse >= 0 ? (uint8_t)localHouse : 0xFF);
+			w.U32((uint32_t)g_closedThrough);
+			AddCtrl(CtrlDesync, std::move(payload), 240);
+
+			// The frames after it are compared once the pause is over, among the players still in.
+			break;
 		}
 
+		// Frames after a pause's are compared once it is over.
+		if (g_paused && g_pauseFrame <= upTo)
+			upTo = g_pauseFrame;
 		if (upTo > g_lastComparedFrame)
 			g_lastComparedFrame = upTo;
 
@@ -1293,19 +1343,92 @@ namespace
 		}
 	}
 
-	void RunningHousekeeping(Clock::time_point now)
+	int Bits(uint32_t mask)
 	{
-		// The others' datagrams reach this sequencer only when the host's game reads its socket. With
-		// the host's own client silent too, its game is stuck (a hang, a window that doesn't pump):
-		// the others' silence says nothing about them, until a few seconds after it runs again.
-		static Clock::time_point deafUntil {};
-		if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer); pLocal && pLocal->Active()
-			&& Seconds(now - pLocal->LastHeard) > 3)
-		{
-			deafUntil = now + std::chrono::seconds(5);
-		}
-		const bool deaf = now < deafUntil;
+		int n = 0;
+		for (; mask; mask &= mask - 1)
+			++n;
+		return n;
+	}
 
+	// The clock goes on from now after a pause, rather than closing every frame it would have closed
+	// meanwhile at once.
+	void ResumeClock(Clock::time_point now, const char* why)
+	{
+		if (!g_paused)
+			return;
+
+		g_paused = false;
+		g_pauseLoadChosen = false;
+		g_rateBaseFrame = g_closedThrough + 1;
+		g_rateBaseTime = now;
+		g_lastRateChange = now;
+		g_allCaughtUpSince = {};
+		for (auto& [house, s] : g_slots)
+			s.BehindSampledAt = {};
+		LogF("RESUME after %.1f s paused (pause %u, frame %d): %s", Seconds(now - g_pausedAt), g_pauseId, g_closedThrough + 1, why);
+	}
+
+	void RemoveForDesync(Slot& slot, uint8_t kind)
+	{
+		if (!slot.Active())
+			return;
+
+		LogF("Removing house %d '%s': out of sync since frame %d%s", slot.House, slot.Name.c_str(), g_pauseFrame,
+			kind ? " (its side of an even split plays on alone)" : "");
+		AddCtrl(CtrlRemoved, { (uint8_t)slot.House, kind }, 240);
+		ExitSlot(slot, "went out of sync and was removed", true);
+		slot.FarewellUntil = Clock::now() + std::chrono::seconds(4);
+	}
+
+	// Nobody resolved the pause in time: what the sequencer did before there were desync panels.
+	void DesyncFallback(Clock::time_point now)
+	{
+		size_t total = 0;
+		const std::pair<uint32_t, uint32_t>* pLargest = nullptr;
+		for (auto& group : g_pauseGroups)
+		{
+			const size_t n = (size_t)Bits(group.second);
+			total += n;
+			if (!pLargest || n > (size_t)Bits(pLargest->second))
+				pLargest = &group;
+		}
+
+		// With three or more players and a clear majority, the majority's game is the real one: the
+		// players who left it are removed, so everyone else can keep playing.
+		if (pLargest && total >= 3 && (size_t)Bits(pLargest->second) * 2 > total)
+		{
+			LogF("No desync decision after %d s: removing the players outside the majority", DesyncPauseSeconds);
+			for (auto& group : g_pauseGroups)
+			{
+				if (&group == pLargest)
+					continue;
+				for (int h = 0; h < 32; ++h)
+				{
+					if ((group.second >> h) & 1)
+					{
+						auto it = g_slots.find(h);
+						if (it != g_slots.end())
+							RemoveForDesync(it->second, 0);
+					}
+				}
+			}
+		}
+		else if (!g_desyncEnded)
+		{
+			// No game is the real one, and the players' orders would go on into games that differ: it
+			// ends for everyone, as the lockstep's out-of-sync message ends it.
+			g_desyncEnded = true;
+			LogF("No desync decision after %d s: ending the game, out of sync at frame %d with no majority",
+				DesyncPauseSeconds, g_pauseFrame);
+			AddCtrl(CtrlDesyncEnd, { }, 240);
+		}
+
+		ResumeClock(now, "no decision in time");
+	}
+
+	void CheckSilence(Clock::time_point now, bool deaf)
+	{
 		for (auto& [house, s] : g_slots)
 		{
 			if (!s.Active())
@@ -1334,6 +1457,46 @@ namespace
 				LogF("House %d silent for %.1f s", house, silent);
 			}
 		}
+	}
+
+	// The others' datagrams reach this sequencer only when the host's game reads its socket. With the
+	// host's own client silent too, its game is stuck (a hang, a window that doesn't pump): the
+	// others' silence says nothing about them, until a few seconds after it runs again.
+	bool Deaf(Clock::time_point now)
+	{
+		static Clock::time_point deafUntil {};
+		if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer); pLocal && pLocal->Active()
+			&& Seconds(now - pLocal->LastHeard) > 3)
+		{
+			deafUntil = now + std::chrono::seconds(5);
+		}
+		return now < deafUntil;
+	}
+
+	// The clock is stopped for the desync panels: players are still heard and told how things stand.
+	void PausedHousekeeping(Clock::time_point now)
+	{
+		CheckSilence(now, Deaf(now));
+
+		if (now - g_lastStatus >= std::chrono::seconds(1))
+		{
+			g_lastStatus = now;
+			AddCtrl(CtrlStatus, BuildStatus(now), 8);
+		}
+
+		int active = 0;
+		for (auto& [house, s] : g_slots)
+			active += s.Active() ? 1 : 0;
+
+		if (active < 2)
+			ResumeClock(now, "fewer than two players left");
+		else if (!g_pauseLoadChosen && now - g_pausedAt >= std::chrono::seconds(DesyncPauseSeconds))
+			DesyncFallback(now);
+	}
+
+	void RunningHousekeeping(Clock::time_point now)
+	{
+		CheckSilence(now, Deaf(now));
 
 		CompareCrcs();
 		AdaptRate(now);
@@ -1384,6 +1547,10 @@ namespace
 				LogF("Start barrier timed out");
 				TryStart(true);
 			}
+		}
+		else if (g_state == GameState::Running && !g_frozen && g_paused)
+		{
+			PausedHousekeeping(now);
 		}
 		else if (g_state == GameState::Running && !g_frozen)
 		{
@@ -1454,6 +1621,19 @@ namespace
 				b.Raw(blob.data(), blob.size());
 			}
 		}
+
+		// A host leaving while the clock is stopped for the desync panels: the successor keeps it
+		// stopped, and the panels' decision goes to it.
+		b.U8(g_paused ? 1 : 0);
+		b.U8(g_pauseId);
+		b.U8(g_pauseLoadChosen ? 1 : 0);
+		b.U32((uint32_t)g_pauseFrame);
+		b.U8((uint8_t)std::min<size_t>(g_pauseGroups.size(), 32));
+		for (size_t i = 0; i < g_pauseGroups.size() && i < 32; ++i)
+		{
+			b.U32(g_pauseGroups[i].first);
+			b.U32(g_pauseGroups[i].second);
+		}
 		return b.v;
 	}
 
@@ -1522,6 +1702,28 @@ namespace
 		if (!r.ok)
 			return false;
 
+		bool paused = false;
+		uint8_t pauseId = 0;
+		bool loadChosen = false;
+		int pauseFrame = -1;
+		std::vector<std::pair<uint32_t, uint32_t>> pauseGroups;
+		if (r.Remaining() > 0)
+		{
+			paused = r.U8() != 0;
+			pauseId = r.U8();
+			loadChosen = r.U8() != 0;
+			pauseFrame = (int)r.U32();
+			const uint8_t groupCount = r.U8();
+			for (int i = 0; i < groupCount && r.ok; ++i)
+			{
+				const uint32_t crc = r.U32();
+				const uint32_t mask = r.U32();
+				pauseGroups.emplace_back(crc, mask);
+			}
+			if (!r.ok)
+				return false;
+		}
+
 		g_slots = std::move(slots);
 		g_eventFrames = std::move(frames);
 		g_closedThrough = closed;
@@ -1536,6 +1738,13 @@ namespace
 		// The clock goes on from the frame after the last closed one.
 		g_rateBaseFrame = closed + 1;
 		g_rateBaseTime = Clock::now() + Ms(16);
+
+		g_paused = paused;
+		g_pauseId = pauseId;
+		g_pauseLoadChosen = loadChosen;
+		g_pauseFrame = pauseFrame;
+		g_pauseGroups = std::move(pauseGroups);
+		g_pausedAt = Clock::now();
 		return true;
 	}
 
@@ -1648,6 +1857,23 @@ namespace
 						}
 					}
 				}
+				else if (g_state == GameState::Running && g_paused)
+				{
+					// Stopped for the desync panels: no frame closes, but the players keep getting the
+					// closed ones and the control entries (the DESYNC that stopped it, and what follows).
+					// Commands that arrive go into the open frame as usual.
+					if (now - g_lastPausedDown >= Ms(33))
+					{
+						g_lastPausedDown = now;
+						for (auto& [house, slot] : g_slots)
+						{
+							if (slot.Peer != -2 && (slot.Active() || now < slot.FarewellUntil))
+								SendDown(slot);
+						}
+						for (auto it = g_ctrls.begin(); it != g_ctrls.end();)
+							it = --it->SendsLeft <= 0 ? g_ctrls.erase(it) : it + 1;
+					}
+				}
 				else if (g_state == GameState::Running)
 				{
 					// The host's own commands, once they have waited as long as the others'.
@@ -1752,6 +1978,23 @@ namespace
 		g_handoverAcked = false;
 		g_partCursor = 0;
 		g_triedSuccessors.clear();
+		g_paused = false;
+		g_pauseId = 0;
+		g_pauseFrame = -1;
+		g_pauseLoadChosen = false;
+		g_pauseGroups.clear();
+		g_baseFrame = 0;
+		g_fps = 60;
+		g_nominalFps = 60;
+		g_currentFps = 60;
+		g_rateBaseFrame = 0;
+		g_rateBaseTime = {};
+		g_lastRateChange = {};
+		g_allCaughtUpSince = {};
+		g_totalBlobs = 0;
+		g_nextCtrlId = 1;
+		g_lastStatus = {};
+		g_lastSummary = {};
 	}
 }
 
@@ -1896,6 +2139,18 @@ bool V5Host::Start(const Config& config, SendFn send)
 	g_firstDesyncFrame = -1;
 	g_desyncEnded = false;
 	g_firstHello = {};
+	{
+		// A sequencer started again in the same game (after a desync's save was loaded) starts clean.
+		std::lock_guard<std::mutex> in(g_inLock);
+		g_inbound.clear();
+	}
+	{
+		std::lock_guard<std::mutex> resume(g_resumeLock);
+		g_resumeParts.clear();
+		g_resumeTotal = -1;
+		g_resumeFrom = -2;
+		g_resumeTerm = 0;
+	}
 
 	g_running = true;
 	g_thread = std::thread(TickLoop);
@@ -1949,6 +2204,62 @@ void V5Host::Abandon()
 	g_running = false;
 	if (g_thread.joinable())
 		g_thread.join();
+}
+
+bool V5Host::ResolveDesyncContinue(uint32_t removedHouses)
+{
+	if (!g_running.load())
+		return false;
+
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (!g_paused || g_state != GameState::Running)
+		return false;
+
+	// Those on a side as big as the one going on carry on alone, as in the lockstep's even split.
+	int largest = 0;
+	for (auto& group : g_pauseGroups)
+		largest = std::max(largest, Bits(group.second));
+
+	LogF("DESYNC decided: the game goes on without the houses %08X", removedHouses);
+	for (int h = 0; h < 32; ++h)
+	{
+		if (!((removedHouses >> h) & 1))
+			continue;
+		auto it = g_slots.find(h);
+		if (it == g_slots.end())
+			continue;
+
+		uint8_t kind = 0;
+		for (auto& group : g_pauseGroups)
+		{
+			if ((group.second >> h) & 1)
+				kind = Bits(group.second) >= largest ? 1 : 0;
+		}
+		RemoveForDesync(it->second, kind);
+	}
+
+	ResumeClock(Clock::now(), "the desync panel chose to continue");
+	return true;
+}
+
+bool V5Host::ResolveDesyncLoad()
+{
+	if (!g_running.load())
+		return false;
+
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (!g_paused)
+		return false;
+
+	g_pauseLoadChosen = true;
+	LogF("DESYNC decided: everyone goes back to a save; the clock stays stopped until this sequencer stops");
+	return true;
+}
+
+bool V5Host::IsDesyncPaused()
+{
+	std::lock_guard<std::mutex> lock(g_lock);
+	return g_running.load() && g_paused;
 }
 
 void V5Host::Deliver(int peer, const uint8_t* data, int len)

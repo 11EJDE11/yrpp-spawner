@@ -68,6 +68,19 @@ namespace V5Host
 
 	void Deliver(int peer, const uint8_t* data, int len);
 
+	// Desyncs. Once every active player has reported a frame and they disagree, the sequencer stops
+	// closing frames and tells the players in a DESYNC control entry with a trailer: the flag 1, the
+	// pause's id, the houses (bit mask) whose game goes on in the stream, this sequencer's house and
+	// the last frame closed. Their desync panels decide, and the host machine's says here what they
+	// decided. With no decision in 180 s the sequencer decides as before there were panels.
+	//
+	// Continue without these houses (bit mask): their EXITs go into the open frame, so every player
+	// left executes them on the same frame, and the clock goes on from now.
+	bool ResolveDesyncContinue(uint32_t removedHouses);
+	// Everyone goes back to a save: the clock stays stopped until the sequencer is stopped for the load.
+	bool ResolveDesyncLoad();
+	bool IsDesyncPaused();
+
 	// Whether a player other than the host is still in the game: hasn't left, and was heard from
 	// in the last few seconds. The host's game may end before theirs do.
 	bool OthersStillPlaying();
