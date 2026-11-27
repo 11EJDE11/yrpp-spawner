@@ -36,8 +36,9 @@ namespace V5HostClocked
 	extern int HostPeer;      // the host's index in the player addresses (ListAddress), when not the host
 	extern int Players;       // the host and every peer
 	extern int HostDelayMs;   // -1 = the best other player's round trip
-	extern bool EqualDelay;
-	extern int AutoGainPercent; // Auto switches when host-clocked gains at least 50 ms and this much of the lockstep's delay   // hold every player's orders to the farthest round trip
+	extern bool EqualDelay;     // hold every player's orders to the farthest round trip
+	extern int AutoGainPercent; // Auto switches when host-clocked gains at least 50 ms and this much of the lockstep's delay
+	extern bool PauseWhenUnheard; // the host's clock stops while most players aren't getting its frames
 
 	// The socket the engine sends and receives on, as its socket calls pass it (V5Relay).
 	extern volatile int EngineSocket;

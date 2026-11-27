@@ -191,6 +191,11 @@ namespace
 	bool g_dumped = false;
 	int g_handledPauseId = -1;
 	int g_perfReports = 0; // UpdatePerf's windows grow from 16 frames to 128 with each report
+	int g_perfWarmupFrames = 30;   // frames left out before the first window
+	int g_perfLastTicks = 0;       // ProcessingTicks/Frames last frame, for each frame's own cost
+	int g_perfLastFrames = 0;
+	int g_perfWorstFrame[2] {};    // the window's two costliest frames, ms
+	int g_perfWorstRender[2] {};   // and draws, us
 	bool g_desyncPaused = false;   // the clock is stopped for the panels, as far as this player knows
 	int g_pauseClosed = -1;        // the last frame closed before it stopped
 	int g_pauseSeqHouse = -1;      // the house sequencing then
@@ -1029,28 +1034,83 @@ namespace
 		g_windowStallMs = 0;
 	}
 
+	// Keeps the n largest of the values offered (n <= 2), largest first.
+	void KeepWorst(int (&worst)[2], int n, int value)
+	{
+		for (int i = 0; i < n; ++i)
+		{
+			if (value > worst[i])
+			{
+				std::swap(value, worst[i]);
+			}
+		}
+	}
+
+	void ResetPerfWindow()
+	{
+		Game::Network::ProcessingTicks = 0;
+		Game::Network::ProcessingFrames = 0;
+		g_perfLastTicks = 0;
+		g_perfLastFrames = 0;
+		g_perfWorstFrame[0] = g_perfWorstFrame[1] = 0;
+		g_perfWorstRender[0] = g_perfWorstRender[1] = 0;
+		g_renderUsSum = 0;
+		g_renderCount = 0;
+	}
+
 	void UpdatePerf()
 	{
 		auto& ticks = Game::Network::ProcessingTicks;
 		auto& frames = Game::Network::ProcessingFrames;
+
+		// The game's first frames after a load or the switch cost far more than the rest; a figure
+		// taken over them once slowed a LAN game to 29 fps for a minute.
+		if (g_perfWarmupFrames > 0)
+		{
+			if (frames > 0)
+				--g_perfWarmupFrames;
+			ResetPerfWindow();
+			return;
+		}
+
+		// Each frame's own cost, so a window's worst frames can be left out: one hitch (an autosave,
+		// a burst of loading) says nothing about the speed the computer can keep.
+		if (frames < g_perfLastFrames || ticks < g_perfLastTicks)
+			g_perfLastFrames = g_perfLastTicks = 0;
+		if (frames > g_perfLastFrames)
+			KeepWorst(g_perfWorstFrame, 2, (ticks - g_perfLastTicks) / (frames - g_perfLastFrames));
+		g_perfLastTicks = ticks;
+		g_perfLastFrames = frames;
+
 		// The sequencer sets the game speed from these: the first figures come after 16 frames
 		// (a slow PC used to be ~3 s behind before its first 128-frame report), then the windows
 		// grow to 128 for steadier ones.
 		const int window = g_perfReports == 0 ? 16 : g_perfReports == 1 ? 32 : g_perfReports == 2 ? 64 : 128;
 		if (frames >= window)
 		{
+			// The worst two frames of the first, short window, the worst one after.
+			const int trim = g_perfReports == 0 ? 2 : 1;
 			++g_perfReports;
-			const int processX10 = ticks * 10 / frames;
+			int trimmedTicks = ticks;
+			for (int i = 0; i < trim; ++i)
+				trimmedTicks -= g_perfWorstFrame[i];
+			const int processX10 = std::max(0, trimmedTicks) * 10 / (frames - trim);
+
+			long long renderUs = g_renderUsSum;
+			int renderCount = g_renderCount;
+			for (int i = 0; i < trim && renderCount > trim; ++i)
+			{
+				renderUs -= g_perfWorstRender[i];
+				--renderCount;
+			}
+
 			// Render: per frame drawn. Logic: Process less the drawing actually done, spread over
 			// every frame - frames skipped drew nothing, so taking a whole render off each would
 			// make logic look cheaper than it is when the render skip is drawing fewer.
-			g_renderMsX10 = g_renderCount ? (int)(g_renderUsSum / g_renderCount / 100) : 0;
-			const int renderShareX10 = (int)(g_renderUsSum / 100 / frames);
+			g_renderMsX10 = renderCount ? (int)(renderUs / renderCount / 100) : 0;
+			const int renderShareX10 = (int)(renderUs / 100 / (frames - trim));
 			g_logicMsX10 = std::max(0, processX10 - renderShareX10);
-			g_renderUsSum = 0;
-			g_renderCount = 0;
-			ticks = 0;
-			frames = 0;
+			ResetPerfWindow();
 		}
 	}
 }
@@ -1064,6 +1124,9 @@ namespace
 	void ResetSession()
 	{
 		g_perfReports = 0;
+		g_perfWarmupFrames = 30;
+		g_perfLastTicks = 0;
+		g_perfLastFrames = 0;
 		g_readySentEarly = false;
 		g_stretchOwedMs = 0;
 		g_barrierDone = false;
@@ -1569,6 +1632,7 @@ void V5::NoteRenderCost(int microseconds)
 {
 	g_renderUsSum += microseconds;
 	++g_renderCount;
+	KeepWorst(g_perfWorstRender, 2, microseconds);
 	g_lastRenderAt = timeGetTime();
 }
 

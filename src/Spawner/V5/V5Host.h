@@ -53,10 +53,13 @@ namespace V5Host
 		uint32_t GameId = 0;
 		int ExpectedPlayers = 0;  // the host and every peer
 		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the best other player's RTT
-		bool EqualDelay = false;
+		bool EqualDelay = false;  // every player's commands are held so all wait as long as the farthest player's
+		// The clock stops while most of the other players aren't getting the frames: the host's own
+		// connection has failed, and it would otherwise play on alone while they wait.
+		bool PauseWhenUnheard = true;
 		// With a switch from the lockstep, START is timed for when this machine's own game reaches the
 		// start frame (not now): the host's current frame, or nullptr.
-		int (*LocalFrame)() = nullptr;  // every player's commands are held so all wait as long as the farthest player's
+		int (*LocalFrame)() = nullptr;
 		int MaxDatagram = 1000;   // what fits in the game's connection (the tunnel) with its header
 		int StartBarrierSeconds = 120; // how long to wait for everyone's HELLO before starting without them
 	};
@@ -159,7 +162,8 @@ namespace V5Host
 
 	// A DOWN to that peer now (it has asked whether this sequencer is still there).
 	void SendDownNow(int peer);
-	// Most of the other players still in the game haven't been heard from for ms or more.
+	// Most of the other players still in the game haven't been heard from for ms or more, or haven't
+	// got a frame from this sequencer for that long although some are waiting for them.
 	bool MostPlayersSilent(int ms);
 
 	// Which house plays on each of the game's connections (peer index -> house), from the game thread

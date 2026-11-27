@@ -496,6 +496,7 @@ void Spawner::InitNetwork()
 		V5HostClocked::EqualDelay = pSpawnerConfig->V5EqualDelay;
 		V5::SmoothSwitch = pSpawnerConfig->V5SmoothSwitch;
 		V5HostClocked::AutoGainPercent = std::clamp(pSpawnerConfig->V5AutoGainPercent, 0, 100);
+		V5HostClocked::PauseWhenUnheard = pSpawnerConfig->V5PauseWhenUnheard;
 	}
 
 	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled

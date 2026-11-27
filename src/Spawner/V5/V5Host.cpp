@@ -143,6 +143,7 @@ namespace
 		std::vector<std::vector<uint8_t>> PendingBeforeStart;
 
 		int RecvWatermark = -1;
+		Clock::time_point RecvAdvancedAt {}; // RecvWatermark last moved on
 		int ExecFrame = 0;
 		uint32_t DownSeq = 0;
 		int Copies = MinCopies;
@@ -242,6 +243,8 @@ namespace
 	Clock::time_point g_rateBaseTime {};
 	Clock::time_point g_lastRateChange {};
 	Clock::time_point g_allCaughtUpSince {};
+	// The last cut was for a player falling behind although its costs looked fine: climb back in steps.
+	bool g_raiseInSteps = false;
 	bool g_desyncEnded = false; // the game has been ended for a desync with no majority
 	int g_closedThrough = -1;
 
@@ -261,6 +264,11 @@ namespace
 	bool g_pauseLoadChosen = false;    // the players go back to a save: the clock stays stopped
 	Clock::time_point g_pausedAt {};
 	Clock::time_point g_lastPausedDown {};
+
+	// Most of the other players aren't getting the frames (PauseWhenUnheard): the clock is stopped.
+	bool g_unheard = false;
+	Clock::time_point g_unheardSince {};
+	constexpr int UnheardMs = 1000;
 	std::vector<std::pair<uint32_t, uint32_t>> g_pauseGroups; // crc -> houses (bit mask) at the pause
 
 	std::vector<Ctrl> g_ctrls;
@@ -703,6 +711,7 @@ namespace
 		for (auto& [house, slot] : g_slots)
 		{
 			slot.RecvWatermark = g_baseFrame - 1;
+			slot.RecvAdvancedAt = Clock::now();
 			for (auto& blob : slot.PendingBeforeStart)
 				Assign((uint8_t)slot.House, std::move(blob));
 			slot.PendingBeforeStart.clear();
@@ -887,7 +896,10 @@ namespace
 		++slot.UpReceived;
 
 		if (recvWatermark > slot.RecvWatermark)
+		{
 			slot.RecvWatermark = std::min(recvWatermark, g_closedThrough);
+			slot.RecvAdvancedAt = now;
+		}
 		slot.ExecFrame = execFrame;
 		slot.Behind = behind;
 		slot.LogicX10 = logicX10;
@@ -1312,6 +1324,7 @@ namespace
 			sprintf_s(why, "%s's computer takes %.1f ms a frame", limiting->Name.c_str(),
 				(limiting->LogicX10 + limiting->RenderX10) / 10.0);
 			ChangeRate(fps, target, now, why, fps - target >= 5);
+			g_raiseInSteps = false;
 			return;
 		}
 
@@ -1358,19 +1371,25 @@ namespace
 			char why[160];
 			sprintf_s(why, "%s's computer is %d frames behind and falling further back", struggling->Name.c_str(), struggling->Behind);
 			ChangeRate(fps, next, now, why, true);
+			g_raiseInSteps = true;
 			return;
 		}
 
-		// Back up, in steps, once everyone has kept up for a while and the costs allow it - by a
-		// clear margin: a cost that wavers by a millisecond would otherwise flip the rate up and
-		// down every few seconds (lowering takes 2 fps under, raising 3 over).
+		// Back up once everyone has kept up for a while and the costs allow it - by a clear margin:
+		// a cost that wavers by a millisecond would otherwise flip the rate up and down every few
+		// seconds (lowering takes 2 fps under, raising 3 over). With every player's costs known, a
+		// frame costs the same at any speed, so it goes straight to what they allow; it used to
+		// climb 10% every 10 s, a minute at half speed after one slow figure. Without them, in steps.
 		const double ceiling = target <= 0 || target >= g_nominalFps ? (double)g_nominalFps : target - 1;
+		const bool costsKnown = target > 0 && !g_raiseInSteps;
 		if (fps < ceiling && (ceiling - fps >= 2 || ceiling >= g_nominalFps) && g_allCaughtUpSince != Clock::time_point {}
-			&& now - g_allCaughtUpSince >= std::chrono::seconds(10))
+			&& now - g_allCaughtUpSince >= std::chrono::seconds(costsKnown ? 3 : 10))
 		{
-			const double next = std::min(ceiling, std::ceil(fps * 1.1));
+			const double next = costsKnown ? ceiling : std::min(ceiling, std::ceil(fps * 1.1));
 			ChangeRate(fps, next, now, "everyone keeps up", next >= g_nominalFps);
 			g_allCaughtUpSince = now;
+			if (next >= ceiling)
+				g_raiseInSteps = false;
 		}
 	}
 
@@ -1652,12 +1671,63 @@ namespace
 		}
 	}
 
+	// Frames are waiting for this player, and for a second it hasn't had one more of them.
+	bool NotGettingFrames(const Slot& s, Clock::time_point now, int ms)
+	{
+		const int lead = std::max(6, (int)(g_currentFps / 2));
+		return g_closedThrough - s.RecvWatermark >= lead && s.RecvAdvancedAt != Clock::time_point {}
+			&& now - s.RecvAdvancedAt >= Ms(ms);
+	}
+
+	// Most of the other players aren't getting this sequencer's frames: what they say they have hasn't
+	// moved for a second although frames are waiting for them. The host's own connection has failed,
+	// one way or both (or theirs all have at once); the game would go on for the host alone while they
+	// wait, its orders carried out with nobody able to answer. The clock stops, as the lockstep stops
+	// for everyone, until most of them have the frames again. One player cut off in a bigger game is
+	// that player's connection: the others go on.
+	void UpdateUnheard(Clock::time_point now)
+	{
+		int others = 0, stuck = 0;
+		for (auto& [house, s] : g_slots)
+		{
+			if (!s.Active() || s.Peer == V5Host::LocalPeer)
+				continue;
+			++others;
+			stuck += NotGettingFrames(s, now, UnheardMs) ? 1 : 0;
+		}
+		const bool unheard = g_config.PauseWhenUnheard && others > 0 && stuck * 2 > others;
+		if (unheard == g_unheard)
+			return;
+
+		g_unheard = unheard;
+		if (unheard)
+		{
+			g_unheardSince = now;
+			LogF("UNHEARD: %d of %d players haven't had a frame for %d ms; the clock stops at frame %d", stuck, others,
+				UnheardMs, g_closedThrough);
+			AddNotice("Waiting - the other players aren't getting the host's game");
+			return;
+		}
+
+		// On from here, not with every frame the stop has made due.
+		g_rateBaseFrame = g_closedThrough + 1;
+		g_rateBaseTime = now;
+		g_lastRateChange = now;
+		g_allCaughtUpSince = {};
+		for (auto& [house, s] : g_slots)
+			s.BehindSampledAt = {};
+		LogF("UNHEARD: the players have the frames again after %.1f s; the clock goes on from frame %d",
+			Seconds(now - g_unheardSince), g_closedThrough + 1);
+	}
+
 	void RunningHousekeeping(Clock::time_point now)
 	{
 		CheckSilence(now, Deaf(now));
 
 		CompareCrcs();
-		AdaptRate(now);
+		UpdateUnheard(now);
+		if (!g_unheard)
+			AdaptRate(now);
 
 		if (now - g_lastStatus >= std::chrono::seconds(1))
 		{
@@ -1822,6 +1892,7 @@ namespace
 			s.Exited = (flags & 4) != 0;
 			s.NextCmdSeq = r.U32();
 			s.RecvWatermark = (int)r.U32();
+			s.RecvAdvancedAt = Clock::now();
 			s.DownSeq = r.U32();
 			s.RttMs = r.U16();
 			const uint8_t n = r.U8();
@@ -2022,7 +2093,7 @@ namespace
 						}
 					}
 				}
-				else if (g_state == GameState::Running && (g_paused || g_takeoverHold))
+				else if (g_state == GameState::Running && (g_paused || g_takeoverHold || g_unheard))
 				{
 					// Stopped for the desync panels: no frame closes, but the players keep getting the
 					// closed ones and the control entries (the DESYNC that stopped it, and what follows).
@@ -2161,6 +2232,9 @@ namespace
 		g_rateBaseTime = {};
 		g_lastRateChange = {};
 		g_allCaughtUpSince = {};
+		g_raiseInSteps = false;
+		g_unheard = false;
+		g_unheardSince = {};
 		g_totalBlobs = 0;
 		g_nextCtrlId = 1;
 		g_lastStatus = {};
@@ -2357,6 +2431,7 @@ bool V5Host::StartFromTakeover(const TakeoverState& state, int localHouse, const
 		s.LastHeard = now;
 		s.NextCmdSeq = t.NextCmdSeq;
 		s.RecvWatermark = t.ClosedThrough;
+		s.RecvAdvancedAt = Clock::now();
 		s.Peer = t.House == localHouse ? V5Host::LocalPeer : -2;
 		for (int peer = 0; peer < 8 && s.Peer == -2 && g_peerHousesKnown; ++peer)
 		{
@@ -2642,6 +2717,7 @@ bool V5Host::AdmitDuringTakeoverHold(const TakeoverSlot& t, const std::vector<Ta
 	s.LastHeard = Clock::now();
 	s.NextCmdSeq = t.NextCmdSeq;
 	s.RecvWatermark = t.ClosedThrough;
+	s.RecvAdvancedAt = Clock::now();
 	s.UnstableNotified = false;
 	s.DisconnectNotified = false;
 	s.EchoSeen = false;
@@ -2669,7 +2745,7 @@ bool V5Host::MostPlayersSilent(int ms)
 		if (s.Peer == V5Host::LocalPeer || !s.Active())
 			continue;
 		++active;
-		silent += now - s.LastHeard >= Ms(ms) ? 1 : 0;
+		silent += now - s.LastHeard >= Ms(ms) || NotGettingFrames(s, now, ms) ? 1 : 0;
 	}
 	return active > 0 && silent * 2 > active;
 }

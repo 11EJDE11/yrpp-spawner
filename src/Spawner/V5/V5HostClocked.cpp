@@ -55,6 +55,7 @@ int V5HostClocked::Players = 0;
 int V5HostClocked::HostDelayMs = -1;
 bool V5HostClocked::EqualDelay = false;
 int V5HostClocked::AutoGainPercent = 25;
+bool V5HostClocked::PauseWhenUnheard = true;
 volatile int V5HostClocked::EngineSocket = -1;
 unsigned int V5HostClocked::Diverted = 0;
 bool V5HostClocked::Auto = false;
@@ -144,6 +145,7 @@ namespace
 		host.ExpectedPlayers = V5HostClocked::Players;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
 		host.EqualDelay = V5HostClocked::EqualDelay;
+		host.PauseWhenUnheard = V5HostClocked::PauseWhenUnheard;
 		if (V5::SmoothSwitch)
 			host.LocalFrame = [] { return (int)Unsorted::CurrentFrame; };
 		host.MaxDatagram = MaxDatagram - TermTrailer;
