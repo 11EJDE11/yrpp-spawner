@@ -86,6 +86,10 @@ namespace V5HostClocked
 
 	// The house sequencing now, as this machine follows it; -1 if none.
 	int CurrentHostHouse();
+	// Round trips between this player and a house (ms, -1 unknown; 0 for this player's own), from the
+	// players' reports (the engine's connections); and the worst of this player's.
+	int RttMs(int house);
+	int MaxRttMs();
 
 	// Going back to a save after a desync: every machine stops V5 (the sequencer without handing it
 	// over, as everyone stops) before the load, and the loaded game starts in the lockstep. V5 is

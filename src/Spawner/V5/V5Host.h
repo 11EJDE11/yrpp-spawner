@@ -51,7 +51,10 @@ namespace V5Host
 		uint32_t GameId = 0;
 		int ExpectedPlayers = 0;  // the host and every peer
 		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the best other player's RTT
-		bool EqualDelay = false;  // every player's commands are held so all wait as long as the farthest player's
+		bool EqualDelay = false;
+		// With a switch from the lockstep, START is timed for when this machine's own game reaches the
+		// start frame (not now): the host's current frame, or nullptr.
+		int (*LocalFrame)() = nullptr;  // every player's commands are held so all wait as long as the farthest player's
 		int MaxDatagram = 1000;   // what fits in the game's connection (the tunnel) with its header
 		int StartBarrierSeconds = 120; // how long to wait for everyone's HELLO before starting without them
 	};

@@ -69,6 +69,7 @@ int V5::Slot = 0;
 unsigned long long V5::Token = 0;
 int V5::BufferFrames = 1;
 int V5::StartFrame = 0;
+bool V5::SmoothSwitch = false;
 bool V5::HasRun = false;
 
 namespace
@@ -855,7 +856,9 @@ namespace
 		V5::Shutdown(2);
 	}
 
-	bool RunBarrier()
+	// This player's HELLO, ready to start at startFrame: from the barrier at that frame, or ahead
+	// of it for a smooth switch from the lockstep (BeforeSwitch).
+	void SendReady(uint32_t startFrame)
 	{
 		uint32_t contentKey = 0;
 #ifdef IS_HARDENED_VER
@@ -875,12 +878,23 @@ namespace
 		std::string mapText;
 		for (auto& [slot, h] : map)
 			mapText += " " + std::to_string(slot) + "->" + std::to_string(h);
-		Debug::Log("[V5] ready at frame %d: house %d scenarioCRC %08X contentKey %08X fps %d slots:%s\n",
-			(int)Unsorted::CurrentFrame, house, ScenarioCRC(), contentKey, (int)Game::Network::RequestedFPS, mapText.c_str());
+		Debug::Log("[V5] ready at frame %d for frame %u: house %d scenarioCRC %08X contentKey %08X fps %d slots:%s\n",
+			(int)Unsorted::CurrentFrame, startFrame, house, ScenarioCRC(), contentKey, (int)Game::Network::RequestedFPS, mapText.c_str());
 
-		V5Net::SetHello((uint8_t)house, (uint32_t)Unsorted::CurrentFrame, ScenarioCRC(), contentKey,
+		V5Net::SetHello((uint8_t)house, startFrame, ScenarioCRC(), contentKey,
 			(uint16_t)Game::Network::RequestedFPS, map,
 			Narrow(Spawner::GetConfig()->Players[0].Name), true);
+	}
+
+	constexpr int SmoothReadyFrames = 90;   // ready this far ahead of the switch frame
+	constexpr int SmoothStretchFrames = 60; // and the stretch spread over these last frames
+	bool g_readySentEarly = false;
+	double g_stretchOwedMs = 0; // SmoothSwitch: frame-wait still to add before the switch frame
+
+	bool RunBarrier()
+	{
+		if (!g_readySentEarly)
+			SendReady((uint32_t)Unsorted::CurrentFrame);
 
 		const DWORD start = timeGetTime();
 		DWORD lastLog = start;
@@ -1030,6 +1044,8 @@ namespace
 	void ResetSession()
 	{
 		g_perfReports = 0;
+		g_readySentEarly = false;
+		g_stretchOwedMs = 0;
 		g_barrierDone = false;
 		g_failed = false;
 		g_lastInjected = -1;
@@ -1219,6 +1235,31 @@ void V5::BeforeSwitch()
 	// where that could be the switch frame or later, orders are kept for V5; keeping one a little
 	// early only costs it a few frames, the same for everyone, as no one else ever gets it.
 	const int frame = Unsorted::CurrentFrame;
+
+	// Smooth switch: ready ahead of the switch frame, so the sequencer can start for when its own
+	// game gets there, and a stretch of this player's last lockstep frames by its one-way trip to
+	// the host, so it gets there as the first host-clocked frame does instead of waiting for it.
+	if (SmoothSwitch && V5HostClocked::Enabled && StartFrame > 0 && !g_readySentEarly
+		&& StartFrame - frame <= SmoothReadyFrames && StartFrame - frame > 0)
+	{
+		SendReady((uint32_t)StartFrame);
+		g_readySentEarly = true;
+
+		const int host = V5HostClocked::CurrentHostHouse();
+		const int myHouse = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
+		const int rtt = host >= 0 && host != myHouse ? V5HostClocked::RttMs(host) : 0;
+		const double period = 1000.0 / std::max(10, (int)Game::Network::RequestedFPS);
+		// Lagging the others by L, this player's lockstep orders reach them L later: that has to fit
+		// within MaxAhead after the farthest one-way trip, or the others wait for it.
+		const double cap = Game::Network::MaxAhead * period - std::max(0, V5HostClocked::MaxRttMs()) / 2.0 - 2 * period;
+		g_stretchOwedMs = rtt > 0 ? std::clamp(rtt / 2.0, 0.0, std::max(0.0, cap)) : 0.0;
+		Debug::Log("[V5] smooth switch: ready %d frames ahead, stretching the last frames by %.0f ms (host rtt %d, cap %.0f)\n",
+			StartFrame - frame, g_stretchOwedMs, rtt, cap);
+		char note[96];
+		sprintf_s(note, "frame %d stretch %.0f ms rtt %d", frame, g_stretchOwedMs, rtt);
+		Telemetry::Note("v5_smooth_switch", note);
+	}
+
 	if (frame + Game::Network::MaxAhead + Game::Network::FrameSendRate + 1 < StartFrame)
 		return;
 
@@ -1526,5 +1567,46 @@ DEFINE_HOOK(0x55E1BC, SyncDelay_V5CatchUp, 0x6)
 	if (V5::SkipFrameWait())
 		return SkipWait;
 
+	if (V5::StretchFrameWait())
+		return SkipWait;
+
 	return 0;
+}
+
+// Smooth switch: in the last frames before the switch frame, each frame takes a period plus a share
+// of the stretch. The engine re-arms its frame timer after its wait, so time added anywhere else in
+// the frame is absorbed by the next wait; this does the wait itself instead.
+bool V5::StretchFrameWait()
+{
+	if (g_stretchOwedMs <= 0.5 || g_switched || StartFrame <= 0)
+		return false;
+
+	const int toGo = StartFrame - (int)Unsorted::CurrentFrame;
+	if (toGo <= 0 || toGo > SmoothStretchFrames)
+	{
+		if (toGo <= 0)
+			g_stretchOwedMs = 0;
+		return false;
+	}
+
+	LARGE_INTEGER f, c;
+	QueryPerformanceFrequency(&f);
+	auto nowMs = [&] { QueryPerformanceCounter(&c); return (double)c.QuadPart * 1000.0 / (double)f.QuadPart; };
+
+	const double period = 1000.0 / std::max(10, (int)Game::Network::RequestedFPS);
+	const double step = g_stretchOwedMs / toGo;
+	static double last = -1;
+	double now = nowMs();
+	if (last < 0 || now - last > 4 * period)
+		last = now - period;
+	const double target = std::max(now, last + period) + step;
+	while ((now = nowMs()) < target)
+	{
+		const double left = target - now;
+		if (left > 2)
+			Sleep((DWORD)(left - 1));
+	}
+	last = target;
+	g_stretchOwedMs -= step;
+	return true;
 }

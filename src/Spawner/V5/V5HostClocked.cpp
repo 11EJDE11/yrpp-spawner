@@ -30,6 +30,7 @@
 #include <Utilities/Debug.h>
 
 #include <HouseClass.h>
+#include <Unsorted.h>
 #include <IPXConnClass.h>
 #include <IPXManagerClass.h>
 #include <SessionClass.h>
@@ -137,6 +138,8 @@ namespace
 		host.ExpectedPlayers = V5HostClocked::Players;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
 		host.EqualDelay = V5HostClocked::EqualDelay;
+		if (V5::SmoothSwitch)
+			host.LocalFrame = [] { return (int)Unsorted::CurrentFrame; };
 		host.MaxDatagram = MaxDatagram - TermTrailer;
 		// A game switching mid-way has everyone in it already: those who don't answer soon are gone.
 		host.StartBarrierSeconds = V5HostClocked::Auto || g_restart ? 20 : 120;
@@ -787,4 +790,23 @@ void V5HostClocked::OnSwitchEvent(int startFrame, int hostHouse)
 	Players = (int)IPXManagerClass::Instance.NumConnections + 1;
 	V5::StartFrame = startFrame;
 	V5::Init();
+}
+
+int V5HostClocked::RttMs(int house)
+{
+	const int me = MyHouse();
+	if (me < 0 || me >= MaxHouses || house < 0 || house >= MaxHouses || house == me)
+		return house == me ? 0 : -1;
+	return Rtt(me, house);
+}
+
+int V5HostClocked::MaxRttMs()
+{
+	int worst = -1;
+	for (int h = 0; h < MaxHouses; ++h)
+	{
+		if (h != MyHouse())
+			worst = std::max(worst, RttMs(h));
+	}
+	return worst;
 }

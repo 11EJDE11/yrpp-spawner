@@ -492,6 +492,7 @@ void Spawner::InitNetwork()
 			V5HostClocked::Configure(pSpawnerConfig->V5Host, pSpawnerConfig->V5HostDelayMs);
 		V5HostClocked::HostDelayMs = pSpawnerConfig->V5HostDelayMs;
 		V5HostClocked::EqualDelay = pSpawnerConfig->V5EqualDelay;
+		V5::SmoothSwitch = pSpawnerConfig->V5SmoothSwitch;
 	}
 
 	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled

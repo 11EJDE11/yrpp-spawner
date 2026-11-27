@@ -679,6 +679,15 @@ namespace
 		g_closedThrough = g_baseFrame - 1;
 		g_rateBaseFrame = g_baseFrame;
 		g_rateBaseTime = Clock::now() + Ms(50);
+		// Started ahead of a switch from the lockstep (SmoothSwitch): the clock reaches the start frame
+		// when this machine's game does, not now, so nobody has to wait for it there.
+		if (g_config.LocalFrame)
+		{
+			const int ahead = g_baseFrame - g_config.LocalFrame();
+			if (ahead > 0 && ahead < 600)
+				g_rateBaseTime = Clock::now() + Ms((int)(ahead * 1000.0 / g_currentFps));
+			LogF("START ahead of the switch: %d frames to go", ahead);
+		}
 		g_state = GameState::Running;
 
 		for (auto& [house, slot] : g_slots)

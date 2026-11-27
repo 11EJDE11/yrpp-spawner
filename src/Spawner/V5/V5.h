@@ -62,6 +62,12 @@ public:
 	// starts in the engine's lockstep and switches (host-clocked games).
 	static int StartFrame;
 
+	// Switching from the lockstep: every player says it is ready ahead of the switch frame, the
+	// sequencer starts its clock for when the host reaches that frame, and each player stretches its
+	// last lockstep frames by its one-way trip to the host, so it gets there as the first host-clocked
+	// frame does. Without it everyone waits at the switch frame for the slowest round trip.
+	static bool SmoothSwitch;
+
 	// V5, not the engine's lockstep, is running this frame.
 	static bool Running();
 
@@ -92,6 +98,8 @@ public:
 
 	// Pacing: frames available but not yet executed beyond the playout buffer.
 	static bool SkipFrameWait();
+	// SmoothSwitch: the frame wait, done here and longer, in the last frames before the switch.
+	static bool StretchFrameWait();
 	static bool SkipRender();
 	static void NoteRenderCost(int microseconds);
 };
