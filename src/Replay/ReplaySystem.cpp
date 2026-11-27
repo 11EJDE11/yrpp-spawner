@@ -1474,6 +1474,24 @@ bool ReplaySystem::IsRecordingActive()
 	return ReplayState.Recording;
 }
 
+void ReplaySystem::ExternalQueue_CaptureCRC()
+{
+	if (ReplayState.Recording)
+		CaptureGameCRCForCurrentFrame();
+}
+
+void ReplaySystem::ExternalQueue_BeforeExecute()
+{
+	if (ReplayState.Recording)
+		CaptureEventsForCurrentFrame();
+}
+
+void ReplaySystem::ExternalQueue_AfterExecute()
+{
+	if (ReplayState.Recording)
+		RecordCapturedEventsForCurrentFrame();
+}
+
 void ReplaySystem::RecordDroppedHouse(HouseClass* pHouse)
 {
 	if (!ReplayState.Recording || !pHouse || pHouse->ArrayIndex < 0)

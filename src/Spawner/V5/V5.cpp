@@ -17,7 +17,10 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Replay/ReplaySystem.h>
 #include "V5.h"
+
+void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 #include "V5Net.h"
 #include "V5HostClocked.h"
 
@@ -593,6 +596,7 @@ namespace
 			g_endReason = Narrow(message.c_str());
 		Debug::Log("[V5] ending game: %ls\n", message.c_str());
 		DrainNetLog();
+		SendStatisticsOnNetworkAbort();
 		WWMessageBox::Instance.Process(message.c_str(), L"OK", nullptr, nullptr);
 		Game::IsActive = false;
 		V5::Shutdown(2);
@@ -866,6 +870,7 @@ void V5::QueueAI()
 	Compute_Game_CRC();
 	const int frame = Unsorted::CurrentFrame;
 	EventClass::LatestFramesCRC[frame & 0xFF] = EventClass::CurrentFrameCRC;
+	ReplaySystem::ExternalQueue_CaptureCRC();
 
 	if (!g_barrierDone)
 	{
@@ -955,10 +960,13 @@ void V5::QueueAI()
 	InjectFrames(frame + 900);
 	HandleCtrl();
 
+	// The replay recorder's steps from Queue_AI_Multiplayer, which this replaces.
+	ReplaySystem::ExternalQueue_BeforeExecute();
 	if (!Execute_DoList(Session_MPlayerMax(), 0, &IPXManagerClass::Instance, nullptr, TheirSyncs()))
 	{
 		Debug::Log("[V5] Execute_DoList failed at frame %d\n", frame);
 	}
+	ReplaySystem::ExternalQueue_AfterExecute();
 
 	// Drop executed and stale entries from the head, as Queue_AI_Multiplayer does.
 	auto& doList = DoListRaw();

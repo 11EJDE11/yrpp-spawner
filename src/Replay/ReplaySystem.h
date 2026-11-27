@@ -32,6 +32,13 @@ namespace ReplaySystem
 	bool IsPlaybackRequested();
 	bool IsPlaybackActive();
 	bool IsRecordingActive();
+
+	// For a frame queue that replaces Queue_AI_Multiplayer (V5): the three steps the recorder takes
+	// from inside it. CRC after Compute_Game_CRC, BeforeExecute once the frame's events are in the
+	// DoList, AfterExecute once Execute_DoList has run them.
+	void ExternalQueue_CaptureCRC();
+	void ExternalQueue_BeforeExecute();
+	void ExternalQueue_AfterExecute();
 	bool IsSpectatorPlayback();
 	void OnGameStartReset();
 	int GetViewPlayerIndex();
