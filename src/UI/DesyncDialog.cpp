@@ -1182,9 +1182,9 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 		const Randomizer random = ScenarioClass::Instance->Random;
 
 		if (Game::EnableMPSyncDebug) {
-			for (int slot = 0; slot < 256; slot++) {
-				EventClass::Print_CRCs_All_Players(slot, offending_event);
-			}
+			// The engine writes this once per frame slot, 256 files (~180 MB, seconds of freeze) that
+			// differ only in the random number each one draws to print. One is the same information.
+			EventClass::Print_CRCs_All_Players(0, offending_event);
 		} else {
 			EventClass::Print_CRCs_Current_Player(offending_event);
 		}

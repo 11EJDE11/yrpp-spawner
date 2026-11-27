@@ -50,6 +50,9 @@ namespace V5HostClocked
 	// A datagram arrived from a peer. True if it was a V5 one, which is then not the engine's.
 	bool Divert(int peer, const char* datagram, int len);
 
+	// Datagrams Divert has taken (V5Relay::RecvFrom reads on past them in the same call).
+	extern unsigned int Diverted;
+
 	// The sequencer announced that house is the host now (it handed over).
 	void OnNewHost(int house, uint32_t term);
 

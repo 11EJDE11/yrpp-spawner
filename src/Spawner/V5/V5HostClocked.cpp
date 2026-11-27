@@ -48,6 +48,7 @@ int V5HostClocked::HostPeer = -1;
 int V5HostClocked::Players = 0;
 int V5HostClocked::HostDelayMs = -1;
 volatile int V5HostClocked::EngineSocket = -1;
+unsigned int V5HostClocked::Diverted = 0;
 bool V5HostClocked::Auto = false;
 
 namespace

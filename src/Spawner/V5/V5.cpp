@@ -430,7 +430,11 @@ namespace
 		ev->Frame = (unsigned int)frame;
 		ev->FrameInfo.CRC = crc;
 
-		EventClass::Print_CRCs_Current_Player(ev);
+		// The same dump the lockstep's desync path writes: the full one when MPDEBUG is on.
+		if (Game::EnableMPSyncDebug)
+			EventClass::Print_CRCs_All_Players(0, ev);
+		else
+			EventClass::Print_CRCs_Current_Player(ev);
 
 		std::memcpy(&ScenarioClass::Instance->Random, &saved, sizeof(saved));
 	}
@@ -752,8 +756,12 @@ namespace
 		if (frames >= 128)
 		{
 			const int processX10 = ticks * 10 / frames;
+			// Render: per frame drawn. Logic: Process less the drawing actually done, spread over
+			// every frame - frames skipped drew nothing, so taking a whole render off each would
+			// make logic look cheaper than it is when the render skip is drawing fewer.
 			g_renderMsX10 = g_renderCount ? (int)(g_renderUsSum / g_renderCount / 100) : 0;
-			g_logicMsX10 = std::max(0, processX10 - g_renderMsX10);
+			const int renderShareX10 = (int)(g_renderUsSum / 100 / frames);
+			g_logicMsX10 = std::max(0, processX10 - renderShareX10);
 			g_renderUsSum = 0;
 			g_renderCount = 0;
 			ticks = 0;

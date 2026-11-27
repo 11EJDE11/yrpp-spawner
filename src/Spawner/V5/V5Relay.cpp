@@ -72,7 +72,23 @@ int WINAPI V5Relay::RecvFrom(int sockfd, char* buf, size_t len, int flags, socka
 	V5HostClocked::EngineSocket = sockfd;
 
 	if (!V5::RelayActive)
-		return NetHack::RecvFrom(sockfd, buf, len, flags, src_addr, addrlen);
+	{
+		// The engine reads one datagram per FD_READ message, once per main loop at most. A V5
+		// datagram taken out of the stream used to end that read with nothing for the engine, so
+		// a host-clocked game (two copies of every frame, plus the engine's own traffic) on a PC
+		// whose frames ran long read slower than the datagrams came: they queued in the socket
+		// for up to a second and overflowed its buffer. Read on past V5's own here instead, so
+		// the socket is emptied of them on every read.
+		for (int i = 0; i < 256; ++i)
+		{
+			const unsigned int before = V5HostClocked::Diverted;
+			const int ret = NetHack::RecvFrom(sockfd, buf, len, flags, src_addr, addrlen);
+			if (ret != -1 || V5HostClocked::Diverted == before)
+				return ret;
+		}
+		WSASetLastError(WSAEWOULDBLOCK);
+		return -1;
+	}
 
 	char packet[2048];
 	sockaddr_in from {};

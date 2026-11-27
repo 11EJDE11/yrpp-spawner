@@ -303,8 +303,8 @@ DEFINE_HOOK(0x64C380, Execute_DoList_NetStressSyncDump, 0xA)
 
 	if (Game::EnableMPSyncDebug)
 	{
-		for (int slot = 0; slot < 256; slot++)
-			EventClass::Print_CRCs_All_Players(slot, &event);
+		// One file: the engine's 256 per-slot files differ only in the random number each draws.
+		EventClass::Print_CRCs_All_Players(0, &event);
 	}
 	else
 	{

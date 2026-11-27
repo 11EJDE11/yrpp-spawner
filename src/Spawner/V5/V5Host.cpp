@@ -78,7 +78,10 @@ namespace
 	constexpr int MaxCopies = 3;
 	constexpr int CopySpacingMs = 6;
 	constexpr int DisconnectSeconds = 30;
-	constexpr int MinFps = 30;
+	constexpr int MinFps = 15;
+	// What the lockstep leaves over a frame's cost when it picks the game speed (Process 17.9 ms
+	// gave 52 fps, 27.9 ms gave 34).
+	constexpr double CostMargin = 1.07;
 
 	struct Writer
 	{
@@ -1116,8 +1119,43 @@ namespace
 		}
 	}
 
-	// Slows the clock when a player's computer can't keep up, and speeds it back up. A client's
-	// "behind" grows only when its machine is too slow; a network problem starves it instead.
+	// The game speed every player's computer can keep up with, from what each reports a frame
+	// costs it (logic + drawing, the engine's Process figure). The lockstep slows the game to the
+	// slowest player's Process before anyone falls behind; this does the same. 0 = no reports yet.
+	double SustainableFps(Slot** limiting)
+	{
+		double best = 0;
+		for (auto& [house, s] : g_slots)
+		{
+			if (!s.Active() || s.DisconnectNotified || s.LogicX10 + s.RenderX10 <= 0)
+				continue;
+			const double cost = (s.LogicX10 + s.RenderX10) / 10.0;
+			const double fps = 1000.0 / (cost * CostMargin);
+			if (best == 0 || fps < best)
+			{
+				best = fps;
+				*limiting = &s;
+			}
+		}
+		return best == 0 ? 0 : std::clamp(std::floor(best), (double)MinFps, (double)g_nominalFps);
+	}
+
+	void ChangeRate(double fps, double next, Clock::time_point now, const std::string& why, bool notice)
+	{
+		SetRate(next);
+		g_lastRateChange = now;
+		g_allCaughtUpSince = {};
+		LogF("RATE %.0f -> %.0f fps: %s", fps, next, why.c_str());
+		if (notice)
+			AddNotice(next < fps ? "Game speed lowered to " + std::to_string((int)next) + " fps - " + why
+				: "Game speed raised to " + std::to_string((int)next) + " fps");
+		const uint16_t rate = (uint16_t)next;
+		AddCtrl(CtrlRate, { (uint8_t)(rate & 0xFF), (uint8_t)(rate >> 8) });
+	}
+
+	// Slows the clock when a player's computer can't keep up, and speeds it back up: ahead of
+	// time from the frame costs players report, and, as a safety net, when a client's "behind"
+	// keeps growing anyway (only a too-slow machine makes it grow; a network problem starves it).
 	void AdaptRate(Clock::time_point now)
 	{
 		const double fps = g_currentFps;
@@ -1129,13 +1167,13 @@ namespace
 			if (!s.Active() || s.DisconnectNotified)
 				continue;
 
-			if (s.Behind > 10)
+			if (s.Behind > 4)
 				allCaughtUp = false;
 
 			if (s.BehindSampledAt == Clock::time_point {} || now - s.BehindSampledAt >= std::chrono::seconds(3))
 			{
-				const bool growing = s.BehindSampledAt != Clock::time_point {} && s.Behind - s.BehindSampled > fps / 2;
-				const bool large = s.Behind > std::max(30.0, fps / 2);
+				const bool growing = s.BehindSampledAt != Clock::time_point {} && s.Behind - s.BehindSampled > fps / 4;
+				const bool large = s.Behind > std::max(10.0, fps / 6);
 				if (growing && large && (!struggling || s.Behind > struggling->Behind))
 					struggling = &s;
 
@@ -1149,34 +1187,42 @@ namespace
 		else if (g_allCaughtUpSince == Clock::time_point {})
 			g_allCaughtUpSince = now;
 
-		if (now - g_lastRateChange < std::chrono::seconds(5))
+		Slot* limiting = nullptr;
+		const double target = SustainableFps(&limiting);
+		const auto sinceChange = now - g_lastRateChange;
+
+		// Someone's frames cost more than the clock allows: slow down now, before they fall behind.
+		if (target > 0 && target <= fps - 2 && sinceChange >= std::chrono::seconds(2))
+		{
+			char why[160];
+			sprintf_s(why, "%s's computer takes %.1f ms a frame", limiting->Name.c_str(),
+				(limiting->LogicX10 + limiting->RenderX10) / 10.0);
+			ChangeRate(fps, target, now, why, fps - target >= 5);
+			return;
+		}
+
+		if (sinceChange < std::chrono::seconds(3))
 			return;
 
 		if (struggling && fps > MinFps)
 		{
-			const double next = std::max<double>(MinFps, std::floor(fps * 0.85));
-			SetRate(next);
-			g_lastRateChange = now;
-			g_allCaughtUpSince = {};
-			LogF("RATE %.0f -> %.0f fps: house %d '%s' is %d frames behind and falling further back", fps, next,
-				struggling->House, struggling->Name.c_str(), struggling->Behind);
-			AddNotice("Game speed lowered to " + std::to_string((int)next) + " fps - " + struggling->Name + "'s computer can't keep up");
-			const uint16_t rate = (uint16_t)next;
-			AddCtrl(CtrlRate, { (uint8_t)(rate & 0xFF), (uint8_t)(rate >> 8) });
+			double next = std::max<double>(MinFps, std::floor(fps * 0.85));
+			if (target > 0)
+				next = std::min(next, target);
+			char why[160];
+			sprintf_s(why, "%s's computer is %d frames behind and falling further back", struggling->Name.c_str(), struggling->Behind);
+			ChangeRate(fps, next, now, why, true);
 			return;
 		}
 
-		if (fps < g_nominalFps && g_allCaughtUpSince != Clock::time_point {} && now - g_allCaughtUpSince >= std::chrono::seconds(20))
+		// Back up, in steps, once everyone has kept up for a while and the costs allow it.
+		const double ceiling = target > 0 ? target : (double)g_nominalFps;
+		if (fps < ceiling && ceiling - fps >= 2 && g_allCaughtUpSince != Clock::time_point {}
+			&& now - g_allCaughtUpSince >= std::chrono::seconds(10))
 		{
-			const double next = std::min<double>(g_nominalFps, std::ceil(fps * 1.1));
-			SetRate(next);
-			g_lastRateChange = now;
+			const double next = std::min(ceiling, std::ceil(fps * 1.1));
+			ChangeRate(fps, next, now, "everyone keeps up", next >= g_nominalFps);
 			g_allCaughtUpSince = now;
-			LogF("RATE %.0f -> %.0f fps: everyone has kept up for 20 s", fps, next);
-			if (next >= g_nominalFps)
-				AddNotice("Game speed restored to " + std::to_string((int)next) + " fps");
-			const uint16_t rate = (uint16_t)next;
-			AddCtrl(CtrlRate, { (uint8_t)(rate & 0xFF), (uint8_t)(rate >> 8) });
 		}
 	}
 
