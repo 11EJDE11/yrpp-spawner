@@ -67,6 +67,10 @@ namespace NetStress
 		int SyncDumpFrame;
 		bool SyncDumpRestore;
 		int LeaveFrame;
+		int BusyMs;       // extra work per frame (a slow PC: raises the engine's Process figure)
+		int BusyJitterMs;
+		int BusyFrom;
+		int BusyTo;
 		wchar_t LeaveName[32];
 	} Config;
 
@@ -89,6 +93,10 @@ namespace NetStress
 		Config.EndFrame = GetPrivateProfileIntA("NetStress", "EndFrame", 0, path);
 		// LeaveFrame=F, LeaveName=N: player N leaves at frame F; the others go on to EndFrame.
 		Config.LeaveFrame = GetPrivateProfileIntA("NetStress", "LeaveFrame", 0, path);
+		Config.BusyMs = GetPrivateProfileIntA("NetStress", "BusyMs", 0, path);
+		Config.BusyJitterMs = GetPrivateProfileIntA("NetStress", "BusyJitterMs", 0, path);
+		Config.BusyFrom = GetPrivateProfileIntA("NetStress", "BusyFrom", 0, path);
+		Config.BusyTo = GetPrivateProfileIntA("NetStress", "BusyTo", 0x7FFFFFFF, path);
 		GetPrivateProfileStringW(L"NetStress", L"LeaveName", L"", Config.LeaveName, (DWORD)std::size(Config.LeaveName),
 			std::wstring(path, path + strlen(path)).c_str());
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
@@ -204,6 +212,19 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 
 	auto const pPlayer = HouseClass::CurrentPlayer;
 	const int frame = Unsorted::CurrentFrame;
+
+	// A slow PC: spin inside the timed part of the frame, so the engine counts it as processing.
+	if (Config.BusyMs > 0 && frame >= Config.BusyFrom && frame <= Config.BusyTo && SessionClass::IsMultiplayer())
+	{
+		static std::mt19937 busyRng(12345);
+		int ms = Config.BusyMs;
+		if (Config.BusyJitterMs > 0)
+			ms += (int)(busyRng() % (unsigned)(2 * Config.BusyJitterMs + 1)) - Config.BusyJitterMs;
+		LARGE_INTEGER f, t0, t;
+		QueryPerformanceFrequency(&f);
+		QueryPerformanceCounter(&t0);
+		do { QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 1000 < (long long)ms * f.QuadPart);
+	}
 
 	if (Config.Interval <= 0 || frame == LastFrame || !SessionClass::IsMultiplayer() || ReplaySystem::IsPlaybackActive()
 		|| !pPlayer || pPlayer->Defeated || HouseClass::IsCurrentPlayerObserver())

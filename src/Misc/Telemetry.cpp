@@ -421,12 +421,21 @@ namespace
 			}
 			peerJson += "]";
 
+			// The engine's own Process figure (ms of work per frame), from its counters: Main_Loop adds
+			// to them every frame and the lockstep clears them every 128 frames, so take deltas.
+			static int lastTicks = 0, lastFrames = 0;
+			const int ticks = Game::Network::ProcessingTicks, pframes = Game::Network::ProcessingFrames;
+			int dTicks = ticks - lastTicks, dFrames = pframes - lastFrames;
+			if (dFrames < 0 || dTicks < 0) { dTicks = ticks; dFrames = pframes; }
+			lastTicks = ticks; lastFrames = pframes;
+			const double processMs = dFrames > 0 ? (double)dTicks / dFrames : -1.0;
+
 			Line("sec", Fmt(
 				"\"mode\":\"%s\",\"frames\":%d,\"queue_ms\":%.1f,\"queue_max_ms\":%.1f,\"in_queue_ms\":%.0f,"
-				"\"since_frame_ms\":%.0f,\"frame_max_ms\":%.1f,\"slow_frames\":%d,"
+				"\"process_ms\":%.1f,\"since_frame_ms\":%.0f,\"frame_max_ms\":%.1f,\"slow_frames\":%d,"
 				"\"delay_ms\":%s,\"delay_frames\":%s,\"unmatched\":%d,"
 				"\"maxahead\":%d,\"fsr\":%d,\"fps\":%d,\"latency_level\":%d,\"peers\":%s,\"faults\":%s",
-				ModeName(), frames, w.QueueMs, w.LongestQueueMs, queueNowMs,
+				ModeName(), frames, w.QueueMs, w.LongestQueueMs, queueNowMs, processMs,
 				now - g_lastFrameAtMs.load(), w.LongestFrameMs, w.SlowFrames,
 				Summary(w.DelayMs).c_str(), Summary(w.DelayFrames).c_str(), w.Unmatched,
 				(int)Game::Network::MaxAhead, (int)Game::Network::FrameSendRate, (int)Game::Network::RequestedFPS,

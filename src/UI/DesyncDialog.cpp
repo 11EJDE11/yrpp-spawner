@@ -324,6 +324,11 @@ namespace
 DesyncDialogOutcomeType DesyncDialogClass::Run()
 {
 	Debug::Log("DesyncDialog: opening on frame %d.\n", Unsorted::CurrentFrame);
+	{
+		char note[64];
+		sprintf_s(note, "frame %d %s", Unsorted::CurrentFrame, IsHostDialog ? "host" : "client");
+		Telemetry::Note("desync_dialog", note);
+	}
 
 	/**
 	 *  Freeze game logic while the dialog is open: with Session.Suspended (which
@@ -495,6 +500,11 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 	MapClass::Instance.RedrawSidebar(2); // GScreenClass::Flag_To_Redraw @0x4F42F0: full redraw
 
 	Debug::Log("DesyncDialog: closed with outcome %d.\n", static_cast<int>(outcome));
+	{
+		char note[64];
+		sprintf_s(note, "outcome %d frame %d", static_cast<int>(outcome), Unsorted::CurrentFrame);
+		Telemetry::Note("desync_closed", note);
+	}
 	return outcome;
 }
 
