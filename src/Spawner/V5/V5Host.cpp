@@ -88,9 +88,10 @@ namespace
 	// The DESYNC entry of a pause says so in a trailer after the CRCs.
 	constexpr uint8_t DesyncFlagPaused = 0x01;
 	// Over a frame's reported cost (Process + drawing every frame) when picking the game speed.
-	// The lockstep ran a 20 ms-Process PC at 44 fps (22.7 ms a frame), the same as that PC's
-	// full reported cost, so none: matching it, not running slower.
-	constexpr double CostMargin = 1.0;
+	// At exactly the cost (the lockstep's 44 fps for a 22.7 ms frame) the slow PC kept a backlog of
+	// a few frames for good, and its own orders waited 90-130 ms on a LAN; 4% under clears it for
+	// about 2 fps (the earlier 7% gave it 24 ms).
+	constexpr double CostMargin = 1.04;
 
 	struct Writer
 	{
