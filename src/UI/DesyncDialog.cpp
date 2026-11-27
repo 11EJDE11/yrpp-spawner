@@ -92,6 +92,8 @@
 #include <cstring>
 #include <windowsx.h>
 
+int DesyncDialogClass::TestAutoDecision = 0;
+
 
 DesyncDialogClass DesyncDialog;
 
@@ -356,6 +358,8 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 	Create_Dialog();
 
 	DesyncDialogOutcomeType outcome;
+	const auto opened_at = std::chrono::steady_clock::now();
+	bool test_decided = false;
 
 	if (Window == nullptr) {
 
@@ -381,6 +385,14 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 
 		Check_Heartbeat_Timeouts();
 		Update_Chat_Placeholder();
+
+		// NetStress (DesyncChoice): the game master decides by itself after 3 s, so automated runs can test each path.
+		if (TestAutoDecision != 0 && IsHostDialog && !test_decided
+			&& std::chrono::steady_clock::now() - opened_at > std::chrono::seconds(3)) {
+			Debug::Log("DesyncDialog: deciding %d by itself, for a test.\n", TestAutoDecision);
+			Decision = TestAutoDecision;
+			test_decided = true;
+		}
 
 		/**
 		 *  The game master chose to go back to a save.

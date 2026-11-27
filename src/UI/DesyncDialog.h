@@ -62,6 +62,11 @@ enum DesyncActionType
 class DesyncDialogClass
 {
 public:
+	/**
+	 *  NetStress test hook: the button the game master presses by itself (0 = none).
+	 */
+	static int TestAutoDecision;
+
 	DesyncDialogClass() = default;
 	~DesyncDialogClass() = default;
 
@@ -136,6 +141,7 @@ private:
 	bool Everyone_Ready() const;
 
 	static BOOL CALLBACK Dialog_Proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+
 
 private:
 	/**

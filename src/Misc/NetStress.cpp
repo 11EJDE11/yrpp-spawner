@@ -254,9 +254,8 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 			FastRetransmit::PeerStats stats;
 			if (ipx.Connection[i] && FastRetransmit::GetStats(ipx.Connection[i], stats))
 			{
-				Debug::Log("[NetStress]   house %d: srtt %d ticks, var %d, rto %d, clean samples %d, provisional %d, copy age %d ms\n",
-					ipx.Connection[i]->ID, stats.Srtt, stats.RttVar, stats.Rto, stats.CleanSamples, stats.Provisional ? 1 : 0,
-					PacketBundling::CopyAgeMs(i));
+				Debug::Log("[NetStress]   house %d: srtt %d ticks, var %d, rto %d, clean samples %d, provisional %d\n",
+					ipx.Connection[i]->ID, stats.Srtt, stats.RttVar, stats.Rto, stats.CleanSamples, stats.Provisional ? 1 : 0);
 			}
 		}
 	}
