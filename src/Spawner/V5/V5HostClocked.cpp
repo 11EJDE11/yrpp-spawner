@@ -694,6 +694,11 @@ namespace
 		return ab < 0 ? ba : ba < 0 ? ab : std::max(ab, ba);
 	}
 
+	// A player's delay host-clocked: the RTT and this. The RTTs come from the lockstep's acks, which
+	// already carry a frame or so of the engine's own framing; 2 frames on top guessed 33-49 ms on a
+	// LAN that measured 13, and 116 / 199 ms for links that measured 78 / 162.
+	constexpr double LinkOverheadMs = 10.0;
+
 	// The game master: whether the game would be better host-clocked, and with whom sequencing.
 	void Decide()
 	{
@@ -750,7 +755,7 @@ namespace
 					known = false;
 					break;
 				}
-				const double d = rtt + 2 * FrameMs;
+				const double d = rtt + LinkOverheadMs;
 				sum += d;
 				worst = std::max(worst, d);
 				nearest = nearest < 0 ? rtt : std::min(nearest, (double)rtt);
@@ -759,7 +764,7 @@ namespace
 				continue;
 
 			// The host's own orders wait as long as the best-placed other player's.
-			const double own = nearest + 2 * FrameMs;
+			const double own = nearest + LinkOverheadMs;
 			sum += own;
 			worst = std::max(worst, own);
 			const double mean = sum / houses.size();
@@ -774,10 +779,10 @@ namespace
 		if (best < 0)
 			return;
 
-		// TODO: first guesses, tested only with one far player (150 ms). Tune with more link mixes:
-		// the 50 ms / 25% gain, the 20 and 50 ms allowed for the worst player, and the 10% slow
-		// over two windows.
-		const bool lessDelay = lockMs - bestMean >= std::max(50.0, V5HostClocked::AutoGainPercent / 100.0 * lockMs) && bestMax <= lockMs + 20;
+		// The gain: at least 20 ms and AutoGainPercent of the lockstep's delay. 50 ms kept a LAN game
+		// in the lockstep at 66 ms, host-clocked 13. Still guesses: the 20 and 50 ms allowed for the
+		// worst player, and the 10% slow over two windows.
+		const bool lessDelay = lockMs - bestMean >= std::max(20.0, V5HostClocked::AutoGainPercent / 100.0 * lockMs) && bestMax <= lockMs + 20;
 		const bool lessWaiting = g_slowWindows >= 2 && bestMax <= lockMs + 50;
 
 		Debug::Log("[V5] frame %d: lockstep %0.f ms delay, running %.0f%% slow; host-clocked with house %d: mean %.0f ms, "
