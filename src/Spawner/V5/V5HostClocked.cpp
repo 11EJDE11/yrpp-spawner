@@ -769,7 +769,7 @@ namespace
 		const double lockMs = Game::Network::MaxAhead * FrameMs;
 
 		int best = -1;
-		double bestMean = 0, bestMax = 0, bestScore = 0, bestScoreMax = 0, bestPatchy = 0;
+		double bestMean = 0, bestMax = 0, bestScore = 0, bestTie = 0, bestPatchy = 0, bestPlainMean = 0;
 		for (int h : houses)
 		{
 			double sum = 0, worst = 0, nearest = -1, patchy = 0, scoreWorst = 0;
@@ -800,17 +800,23 @@ namespace
 			sum += own;
 			worst = std::max(worst, own);
 			const double mean = sum / houses.size();
+			// With EqualDelay everyone waits as long as the farthest player (V5Host HoldMs), so the worst
+			// link is everyone's delay: by the mean, five16 picked AU (mean 146, worst 293; all measured
+			// 277-279 ms) over USW (mean 150, worst 176).
+			const double delay = V5HostClocked::EqualDelay ? worst : mean;
 			// Chosen by the score (delay and patchiness); the switch is decided on the delay alone, as the
 			// lockstep suffers loss too (12% lost: lockstep 451-491 ms, host-clocked 146-161).
-			const double score = (sum + patchy) / houses.size();
+			const double score = delay + patchy / houses.size();
 			scoreWorst = std::max(scoreWorst, own);
-			if (best < 0 || score < bestScore - 1 || (score <= bestScore + 1 && scoreWorst < bestScoreMax))
+			const double tie = V5HostClocked::EqualDelay ? mean : scoreWorst;
+			if (best < 0 || score < bestScore - 1 || (score <= bestScore + 1 && tie < bestTie))
 			{
 				best = h;
-				bestMean = mean;
+				bestMean = delay;
+				bestPlainMean = mean;
 				bestMax = worst;
 				bestScore = score;
-				bestScoreMax = scoreWorst;
+				bestTie = tie;
 				bestPatchy = patchy / houses.size();
 			}
 		}
@@ -824,8 +830,9 @@ namespace
 		const bool lessDelay = lockMs - bestMean >= std::max(20.0, V5HostClocked::AutoGainPercent / 100.0 * lockMs) && bestMax <= lockMs + 20;
 		const bool lessWaiting = g_slowWindows >= 2 && bestMax <= lockMs + 50;
 
-		Debug::Log("[V5] frame %d: lockstep %0.f ms delay, running %.0f%% slow; host-clocked with house %d: mean %.0f ms, "
-			"worst %.0f ms (patchiness +%.0f) -> %s\n", frame, lockMs, slow * 100, best, bestMean, bestMax, bestPatchy,
+		Debug::Log("[V5] frame %d: lockstep %0.f ms delay, running %.0f%% slow; host-clocked with house %d: delay %.0f ms "
+			"(mean %.0f, worst %.0f%s; patchiness +%.0f) -> %s\n", frame, lockMs, slow * 100, best, bestMean, bestPlainMean, bestMax,
+			V5HostClocked::EqualDelay ? ", equal delay" : "", bestPatchy,
 			lessDelay ? "switch (less delay)" : lessWaiting ? "switch (less waiting)" : "stay");
 		for (int h : houses)
 		{
