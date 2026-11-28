@@ -82,6 +82,8 @@ namespace
 	constexpr int EventsPerPacket = 3;
 	constexpr int MaxRelayPackets = 127;         // what Seq and Total can number
 	constexpr DWORD HeardRecentlyMs = 3000;      // still hears a player: something arrived from it this recently
+	constexpr DWORD LongSilentMs = 10000;        // a player silent this long isn't asked how far it got: it won't say
+	constexpr DWORD GoneSilentMs = 20000;        // just after a removal, another player silent this long goes too
 	constexpr int CancelledFrame = -2;           // KICK_COMMIT's Frame when a deputy calls its decision off
 	constexpr DWORD AnnounceEveryMs = 1000;
 	constexpr DWORD MaxHoldMs = 30000;           // the longest frames wait for a decision: every round and the relay, with time to spare
@@ -224,6 +226,22 @@ namespace
 			return last != 0 && GetTickCount() - last < HeardRecentlyMs;
 		}
 		return false;
+	}
+
+	// How long since anything arrived from this house; 0 if nothing ever did or it isn't a player here.
+	DWORD Silent_Ms(int house)
+	{
+		auto& players = NodeNameType::Array;
+		for (int i = 1; i < players.Count; i++)
+		{
+			NodeNameType* node = players[i];
+			if (node == nullptr || node->HouseIndex != house)
+				continue;
+
+			const DWORD last = PacketBundling::LastReceived(static_cast<int>(node->Address.sin_addr.s_addr) - 1);
+			return last != 0 ? GetTickCount() - last : 0;
+		}
+		return 0;
 	}
 
 	// Whether the house is still a player here: one removed is gone from the list.
@@ -674,7 +692,8 @@ namespace
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 		{
 			const int house = ipx.Connection[i] ? ipx.Connection[i]->ID : -1;
-			if (Valid_House(house) && house != target)
+			// Two killed at once: waiting for the other one's answer took the gather's three rounds.
+			if (Valid_House(house) && house != target && Silent_Ms(house) < LongSilentMs)
 				Decision.Expected[house] = true;
 		}
 
@@ -1147,6 +1166,24 @@ void KickAgreement::Update()
 				Start_Decision(house, -1, true);
 			}
 			break;
+		}
+
+		// Just after a removal, another player as long gone: the engine's wait would take a whole timeout
+		// more to name it (two players killed together froze the rest 37.5 s, one 22 s).
+		if (!Decision.Active && LastRemovalTick != 0 && now - LastRemovalTick < AfterRemovalGraceMs)
+		{
+			for (int house = 0; house < MaxPlayers; house++)
+			{
+				if (house == Me() || !Connected(house) || CutoffFrame[house] >= 0 || Silent_Ms(house) < GoneSilentMs)
+					continue;
+				if ((house == Master() ? Deputy() : Master()) == Me())
+				{
+					Debug::Log("[KickAgreement] Removing house %d too: nothing from it for %u s.\n", house,
+						static_cast<unsigned>(Silent_Ms(house) / 1000));
+					Start_Decision(house);
+				}
+				break;
+			}
 		}
 	}
 	else if (SessionClass::IsMultiplayer() && HouseClass::CurrentPlayer && IPXManagerClass::Instance.NumConnections == 1)
