@@ -135,6 +135,7 @@ namespace
 	int g_lastExecuted = -1;
 	int g_behind = 0;
 	bool g_catchingUp = false;
+	int g_behindRun = 0; // frames in a row with a closed frame already waiting
 	int g_catchUpFrames = 0;
 	int g_skippedRenders = 0;
 	int g_renderCounter = 0;
@@ -1169,6 +1170,7 @@ namespace
 		g_nextLogFrame = 0;
 		g_lastExecuted = -1;
 		g_behind = 0;
+		g_behindRun = 0;
 		g_catchingUp = false;
 		g_startRefused.clear();
 		g_endReason.clear();
@@ -1600,6 +1602,8 @@ void V5::QueueAI()
 	const int closed = V5Net::ClosedThrough();
 	g_behind = std::max(0, closed - frame);
 
+	g_behindRun = g_behind > 0 ? g_behindRun + 1 : 0;
+
 	const bool wasCatchingUp = g_catchingUp;
 	g_catchingUp = g_behind > BufferFrames + 2;
 	if (g_catchingUp)
@@ -1655,9 +1659,16 @@ bool V5::OnCrash()
 	return true;
 }
 
+namespace { constexpr int BehindRunFrames = 30; }
+
 bool V5::SkipFrameWait()
 {
-	const bool skip = Active && g_barrierDone && g_behind > BufferFrames + 1;
+	// Far behind, or behind for half a second: a PC drawing slowly sat 2 frames behind all game,
+	// paced by its own frame timer at the host's rate and so never gaining (its orders 87 ms late, the
+	// others' 15, fix9). The others run 0 behind, paced by the frames arriving. A burst of frames
+	// arriving together is still spread by the timer.
+	const bool skip = Active && g_barrierDone
+		&& (g_behind > BufferFrames + 1 || (g_behind > 0 && g_behindRun >= BehindRunFrames));
 	if (skip)
 		++g_windowNoWaitFrames;
 	return skip;
