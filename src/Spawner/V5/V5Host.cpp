@@ -473,10 +473,13 @@ namespace
 			if (s.Peer != V5Host::LocalPeer && s.Active() && s.RttMs > farthest)
 				farthest = s.RttMs;
 		}
-		const int own = local ? 0 : std::max(0, slot.RttMs);
+		// The host's own orders count as having the best other player's round trip, as without
+		// EqualDelay: counted from 0, halfway put it ~30 ms ahead of the near players (half21: host 177,
+		// the other near ones 205-209).
+		const int own = local ? HostDelayMs() : std::max(0, slot.RttMs);
 		const int gap = std::clamp(std::min(farthest, 500) - own, 0, 500);
 		const int hold = gap * std::clamp(g_config.EqualDelayPercent, 0, 100) / 100;
-		return local ? std::max(hold, HostDelayMs()) : hold;
+		return local ? own + hold : hold;
 	}
 
 	// ---------------------------------------------------------------- send
