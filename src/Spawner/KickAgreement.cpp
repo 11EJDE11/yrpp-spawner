@@ -195,8 +195,10 @@ namespace
 		return SessionClass::Instance.MasterPlayerID();
 	}
 
+	DWORD Silent_Ms(int house);
+
 	// Who removes the master if it is the one that has gone: the connected player with the lowest
-	// house id after it.
+	// house id after it, passing over any long silent (gone too).
 	int Deputy()
 	{
 		const int master = Master();
@@ -205,7 +207,7 @@ namespace
 		for (int i = 0; i < players.Count; i++)
 		{
 			const int house = players[i] ? players[i]->HouseIndex : -1;
-			if (house >= 0 && house != master && (deputy == -1 || house < deputy))
+			if (house >= 0 && house != master && (deputy == -1 || house < deputy) && Silent_Ms(house) < LongSilentMs)
 				deputy = house;
 		}
 		return deputy;
@@ -984,23 +986,33 @@ TimeoutAction KickAgreement::On_Timeout(int connection_index)
 		Reset_Decision();
 	}
 
+	// The master and another gone together: asking the master to remove the other waited for ever
+	// (kill8). The master goes first; the other follows in the grace after a removal.
+	int target2 = target;
+	if (target2 != Master() && Master() != Me() && Silent_Ms(Master()) >= LongSilentMs)
+	{
+		Debug::Log("[KickAgreement] The master, house %d, is silent too (%u s): removing it first.\n", Master(),
+			static_cast<unsigned>(Silent_Ms(Master()) / 1000));
+		target2 = Master();
+	}
+
 	// The master decides, or its deputy when it is the master this player can't hear.
-	const int decider = target == Master() ? Deputy() : Master();
+	const int decider = target2 == Master() ? Deputy() : Master();
 	if (decider == Me())
 	{
-		Start_Decision(target);
+		Start_Decision(target2);
 		return TimeoutAction::KeepWaiting;
 	}
 
 	if (RequestTimeouts++ == 0)
 	{
-		Debug::Log("[KickAgreement] Asking house %d to remove house %d.\n", decider, target);
+		Debug::Log("[KickAgreement] Asking house %d to remove house %d.\n", decider, target2);
 
 		ExtGlobalPacketType packet {};
 		packet.Command = EXT_NET_KICK_REQUEST;
 		packet.Kick.DecisionID = NextRequestID++;
 		packet.Kick.MasterID = static_cast<char>(decider);
-		packet.Kick.TargetID = static_cast<char>(target);
+		packet.Kick.TargetID = static_cast<char>(target2);
 		Send(packet);
 		return TimeoutAction::KeepWaiting;
 	}
@@ -1017,7 +1029,7 @@ TimeoutAction KickAgreement::On_Timeout(int connection_index)
 			return TimeoutAction::KeepWaiting;
 		}
 
-		Debug::Log("[KickAgreement] House %d didn't act; removing house %d the engine's way.\n", decider, target);
+		Debug::Log("[KickAgreement] House %d didn't act; removing house %d the engine's way.\n", decider, target2);
 		return TimeoutAction::Vanilla;
 	}
 

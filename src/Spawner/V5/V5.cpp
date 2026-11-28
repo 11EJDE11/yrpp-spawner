@@ -142,6 +142,9 @@ namespace
 	long long g_renderUsSum = 0;
 	int g_renderCount = 0;
 	int g_windowCatchUpSkips = 0; // renders SkipRender dropped in UpdatePerf's window
+	int g_windowNoWaitFrames = 0;  // frames in the window that skipped the frame wait to catch up
+	DWORD g_windowStartMs = 0;     // when the window began
+	int g_overheadX10 = 0;         // a frame's time Process doesn't see, learnt while running flat out
 	int g_renderMsX10 = 0;
 	int g_logicMsX10 = 0;
 
@@ -1059,6 +1062,8 @@ namespace
 		g_renderUsSum = 0;
 		g_renderCount = 0;
 		g_windowCatchUpSkips = 0;
+		g_windowNoWaitFrames = 0;
+		g_windowStartMs = timeGetTime();
 	}
 
 	void UpdatePerf()
@@ -1118,6 +1123,26 @@ namespace
 			const int drawable = std::max(std::min(counted, std::max(1, renderCount)), counted - g_windowCatchUpSkips);
 			g_renderMsX10 = (int)(renderUs / 100 / drawable);
 			g_logicMsX10 = std::max(0, processX10 - (int)(renderUs / 100 / counted));
+
+			// Process isn't the whole frame: a PC drawing slowly reported 18.5 ms, was given 19.2 ms
+			// frames and still stayed 3 frames behind all game, never waiting (its orders 90-115 ms late,
+			// the others' 15). A window run without waiting shows what a frame really takes; the
+			// difference is kept, and fades slowly, so the speed doesn't swing as the PC catches up.
+			if (g_windowStartMs != 0 && g_windowCatchUpSkips == 0 && g_windowNoWaitFrames * 10 >= counted * 9)
+			{
+				int worstMs = 0;
+				for (int i = 0; i < trim; ++i)
+					worstMs += g_perfWorstFrame[i];
+				const int wallX10 = std::max(0, (int)(timeGetTime() - g_windowStartMs) - worstMs) * 10 / counted;
+				const int extra = std::clamp(wallX10 - processX10, 0, 50);
+				if (extra > g_overheadX10)
+					g_overheadX10 = extra;
+			}
+			else if (g_overheadX10 > 0)
+			{
+				--g_overheadX10;
+			}
+			g_logicMsX10 += g_overheadX10;
 			ResetPerfWindow();
 		}
 	}
@@ -1133,6 +1158,7 @@ namespace
 	{
 		g_perfReports = 0;
 		g_perfWarmupFrames = 30;
+		g_overheadX10 = 0;
 		g_perfLastTicks = 0;
 		g_perfLastFrames = 0;
 		g_readySentEarly = false;
@@ -1631,7 +1657,10 @@ bool V5::OnCrash()
 
 bool V5::SkipFrameWait()
 {
-	return Active && g_barrierDone && g_behind > BufferFrames + 1;
+	const bool skip = Active && g_barrierDone && g_behind > BufferFrames + 1;
+	if (skip)
+		++g_windowNoWaitFrames;
+	return skip;
 }
 
 bool V5::SkipRender()
