@@ -143,7 +143,8 @@ namespace
 	long long g_renderUsSum = 0;
 	int g_renderCount = 0;
 	int g_windowCatchUpSkips = 0; // renders SkipRender dropped in UpdatePerf's window
-	int g_windowNoWaitFrames = 0;  // frames in the window that skipped the frame wait to catch up
+	int g_windowNoWaitFrames = 0;  // frames in the window that ended with the next one already closed
+	int g_overheadFadeWindows = 0; // windows since the overhead last faded
 	DWORD g_windowStartMs = 0;     // when the window began
 	int g_overheadX10 = 0;         // a frame's time Process doesn't see, learnt while running flat out
 	int g_renderMsX10 = 0;
@@ -1137,10 +1138,16 @@ namespace
 				const int wallX10 = std::max(0, (int)(timeGetTime() - g_windowStartMs) - worstMs) * 10 / counted;
 				const int extra = std::clamp(wallX10 - processX10, 0, 50);
 				if (extra > g_overheadX10)
+				{
+					Debug::Log("[V5] frames take %d.%d ms, Process %d.%d: reporting %d.%d ms more\n", wallX10 / 10, wallX10 % 10,
+						processX10 / 10, processX10 % 10, extra / 10, extra % 10);
 					g_overheadX10 = extra;
+				}
 			}
-			else if (g_overheadX10 > 0)
+			else if (g_overheadX10 > 0 && ++g_overheadFadeWindows >= 4)
 			{
+				// Slowly (0.1 ms every 4 windows, ~8 s): fading fast had the PC fall behind again at once.
+				g_overheadFadeWindows = 0;
 				--g_overheadX10;
 			}
 			g_logicMsX10 += g_overheadX10;
@@ -1160,6 +1167,7 @@ namespace
 		g_perfReports = 0;
 		g_perfWarmupFrames = 30;
 		g_overheadX10 = 0;
+		g_overheadFadeWindows = 0;
 		g_perfLastTicks = 0;
 		g_perfLastFrames = 0;
 		g_readySentEarly = false;
@@ -1603,6 +1611,10 @@ void V5::QueueAI()
 	g_behind = std::max(0, closed - frame);
 
 	g_behindRun = g_behind > 0 ? g_behindRun + 1 : 0;
+	// The next frame already closed: this PC, not the network, sets its pace. (Counted here: a frame
+	// that runs over its time never reaches the engine's wait, so the wait's hook doesn't see it.)
+	if (g_behind > 0)
+		++g_windowNoWaitFrames;
 
 	const bool wasCatchingUp = g_catchingUp;
 	g_catchingUp = g_behind > BufferFrames + 2;
@@ -1669,8 +1681,6 @@ bool V5::SkipFrameWait()
 	// arriving together is still spread by the timer.
 	const bool skip = Active && g_barrierDone
 		&& (g_behind > BufferFrames + 1 || (g_behind > 0 && g_behindRun >= BehindRunFrames));
-	if (skip)
-		++g_windowNoWaitFrames;
 	return skip;
 }
 
