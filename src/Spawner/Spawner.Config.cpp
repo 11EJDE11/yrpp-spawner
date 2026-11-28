@@ -145,6 +145,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 			V5Enabled = true;
 			V5HostClocked = true;
 			V5Auto = true;
+			V5SmoothSwitch = true; // the switch's hitch 216-408 ms -> 32-131 (five.json); every beta test ran with it
 		}
 
 		const char* pV5Section = "V5";
