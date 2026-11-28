@@ -45,6 +45,7 @@
 #include <Spawner/ProtocolZero.LatencyLevel.h>
 #include <Spawner/V5/V5.h>
 #include <Spawner/V5/V5HostClocked.h>
+#include <Replay/ReplayCanonical.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 
@@ -228,6 +229,7 @@ namespace
 		unsigned int QueuedMs; // the engine's own time stamp (timeGetTime) from QueueClass::Add
 		unsigned char Type;
 		int Frame;             // the frame its OutList entry was first seen at
+		unsigned int Payload;  // a hash of the bytes the network carries (0: unknown length)
 	};
 	std::deque<PendingOrder> g_pending;
 	std::deque<std::pair<unsigned int, unsigned int>> g_seenRecent; // (slot<<8|type, stamp) of entries already noted
@@ -284,6 +286,21 @@ namespace
 		int Timings[OutListSize];
 	};
 	RawOutList& OutListRaw() { return *reinterpret_cast<RawOutList*>(0xA802C8); }
+
+	// FNV-1a over the bytes the network carries for the event, so an executed order is matched to the
+	// one queued, not just to the oldest of its type: one lost order shifted every later match onto the
+	// one before it (worst17: ~545 ms for the rest of the game). 0 when the length isn't known.
+	unsigned int PayloadHash(const EventClass* ev)
+	{
+		const int length = Replay::GetEventPayloadLength((uint8_t)ev->Type);
+		if (length < 0)
+			return 0;
+		const auto* bytes = reinterpret_cast<const unsigned char*>(ev) + 7;
+		unsigned int hash = 2166136261u;
+		for (int i = 0; i < (std::min)(length, 104); ++i)
+			hash = (hash ^ bytes[i]) * 16777619u;
+		return hash | 1u;
+	}
 
 	bool IsOrder(unsigned char type)
 	{
@@ -491,7 +508,7 @@ namespace
 			g_seenRecent.push_back(key);
 			if (g_seenRecent.size() > 256)
 				g_seenRecent.pop_front();
-			g_pending.push_back({ (unsigned int)q.Timings[slot], type, frame });
+			g_pending.push_back({ (unsigned int)q.Timings[slot], type, frame, PayloadHash(ev) });
 		}
 		while (g_pending.size() > 4096)
 		{
@@ -587,11 +604,22 @@ void Telemetry::OnEventExecuted(const EventClass* pEvent)
 		++g_win.Unmatched;
 		++g_total.Unmatched;
 	}
-	// Orders of one house run in the order they were queued; take the oldest of this type, and
-	// count any older ones of other types skipped on the way (dropped or merged by the engine).
+	// Orders of one house run in the order they were queued; take the oldest with this payload (or,
+	// failing that, of this type), and count any older ones skipped on the way (lost, or dropped or
+	// merged by the engine).
+	const unsigned int payload = PayloadHash(pEvent);
+	size_t found = SIZE_MAX;
 	for (size_t i = 0; i < g_pending.size() && i < 32; ++i)
 	{
-		if (g_pending[i].Type != type)
+		if (g_pending[i].Type == type && payload != 0 && g_pending[i].Payload == payload)
+		{
+			found = i;
+			break;
+		}
+	}
+	for (size_t i = 0; i < g_pending.size() && i < 32; ++i)
+	{
+		if (g_pending[i].Type != type || (found != SIZE_MAX && i != found))
 			continue;
 
 		const auto order = g_pending[i];
