@@ -1105,11 +1105,13 @@ namespace
 				--renderCount;
 			}
 
-			// Render: per frame drawn. Logic: Process less the drawing actually done, spread over
-			// every frame - frames skipped drew nothing, so taking a whole render off each would
-			// make logic look cheaper than it is when the render skip is drawing fewer.
-			g_renderMsX10 = renderCount ? (int)(renderUs / renderCount / 100) : 0;
+			// Render: the drawing actually done, spread over every frame. A PC slow at drawing has the
+			// render skip draw two frames in three (RenderSkip); counting a whole render for each
+			// frame held everyone to the speed it could keep drawing every one (38-40 fps for a PC
+			// whose frames, two in three drawn, cost 16.6 ms - enough for ~56). Logic: Process less
+			// the same share. The two add up to what a frame really costs here.
 			const int renderShareX10 = (int)(renderUs / 100 / (frames - trim));
+			g_renderMsX10 = renderShareX10;
 			g_logicMsX10 = std::max(0, processX10 - renderShareX10);
 			ResetPerfWindow();
 		}

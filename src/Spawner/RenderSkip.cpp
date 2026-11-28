@@ -204,8 +204,10 @@ bool RenderSkip::ShouldRenderThisFrame()
 			g_releaseRun = (projectedUs < releaseBudget * 1000) ? g_releaseRun + 1 : 0;
 	}
 
-	// Drop the throttle after a long engagement and re-check.
-	if (g_active && (int)Unsorted::CurrentFrame - g_engagedAtFrame > MaxEngagedFrames)
+	// Drop the throttle after a long engagement and re-check. Not in V5: the host sets the game speed
+	// from what a frame costs with the skip, so drawing every frame again would fall behind at once;
+	// the release test above sees by itself when drawing every frame would fit.
+	if (g_active && !V5::Active && (int)Unsorted::CurrentFrame - g_engagedAtFrame > MaxEngagedFrames)
 	{
 		Debug::Log("[Audit] render re-probe frame=%d after %d frames engaged (process=%dms render=%dus projected=%dms budget=%dms)\n"
 			, (int)Unsorted::CurrentFrame, (int)Unsorted::CurrentFrame - g_engagedAtFrame
