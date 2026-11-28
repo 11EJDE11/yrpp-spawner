@@ -1398,6 +1398,8 @@ void V5::AfterReload()
 	Telemetry::Note("v5_restart_scheduled", note);
 }
 
+int NetStress_SwitchHoldLate(); // Misc/NetStress.cpp: test only
+
 void V5::BeforeSwitch()
 {
 	// An order sent now executes MaxAhead frames on, once the next send comes round. From the point
@@ -1429,7 +1431,7 @@ void V5::BeforeSwitch()
 		Telemetry::Note("v5_smooth_switch", note);
 	}
 
-	if (frame + Game::Network::MaxAhead + Game::Network::FrameSendRate + 1 < StartFrame)
+	if (frame + Game::Network::MaxAhead + Game::Network::FrameSendRate + 1 - NetStress_SwitchHoldLate() < StartFrame)
 		return;
 
 	auto& outList = EventClass::OutList;

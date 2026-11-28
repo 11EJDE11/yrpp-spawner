@@ -78,6 +78,7 @@ namespace NetStress
 		int WaitQuitMs;   // WaitQuitName clicks Leave on the wait dialog once it has waited this long
 		wchar_t WaitQuitName[32];
 		bool WaitQuitSilent; // the control: the quitter leaves without a word, as before
+		int SwitchHoldLate; // V5's hold before a switch from the lockstep starts this many frames late
 	} Config;
 
 	std::mt19937 Generator;
@@ -116,6 +117,9 @@ namespace NetStress
 		GetPrivateProfileStringW(L"NetStress", L"WaitQuitName", L"", Config.WaitQuitName, (DWORD)std::size(Config.WaitQuitName),
 			std::wstring(path, path + strlen(path)).c_str());
 		Config.WaitQuitSilent = GetPrivateProfileIntA("NetStress", "WaitQuitSilent", 0, path) != 0;
+		// SwitchHoldLate=N: orders go out through the lockstep for N frames past where V5 starts holding
+		// them, so some are scheduled past the switch (what a MaxAhead rise just before it does).
+		Config.SwitchHoldLate = GetPrivateProfileIntA("NetStress", "SwitchHoldLate", 0, path);
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
 		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
 		// Once by default, as a one-off fault would; every time the frame comes round (after a load) with this.
@@ -260,6 +264,15 @@ void NetStress_WaitQuit(unsigned long waitedMs)
 			(int)Unsorted::CurrentFrame);
 	}
 	*reinterpret_cast<int*>(0xB04468) = 2;
+}
+
+// Test only: how many frames late V5's hold before a switch starts (0 = on time).
+int NetStress_SwitchHoldLate()
+{
+	using namespace NetStress;
+	if (!Config.Loaded)
+		LoadConfig();
+	return Config.SwitchHoldLate;
 }
 
 // Test only: whether a player leaving from the wait dialog stays silent (the old way, for a control).
