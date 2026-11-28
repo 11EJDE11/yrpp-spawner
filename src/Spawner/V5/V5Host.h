@@ -63,6 +63,8 @@ namespace V5Host
 		int (*LocalFrame)() = nullptr;
 		int MaxDatagram = 1000;   // what fits in the game's connection (the tunnel) with its header
 		int StartBarrierSeconds = 120; // how long to wait for everyone's HELLO before starting without them
+		// Called on the sequencer's thread before each pass: takes waiting datagrams for it (Deliver).
+		void (*PollInput)() = nullptr;
 	};
 
 	bool Start(const Config& config, SendFn send);

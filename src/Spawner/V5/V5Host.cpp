@@ -2063,6 +2063,9 @@ namespace
 
 		while (g_running.load())
 		{
+			if (g_config.PollInput)
+				g_config.PollInput();
+
 			std::deque<std::pair<int, std::vector<uint8_t>>> inbound;
 			{
 				std::lock_guard<std::mutex> in(g_inLock);

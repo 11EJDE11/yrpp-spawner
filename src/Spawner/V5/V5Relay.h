@@ -26,4 +26,8 @@ class V5Relay
 public:
 	static int WINAPI SendTo(int sockfd, char* buf, size_t len, int flags, sockaddr_in* dest_addr, int addrlen);
 	static int WINAPI RecvFrom(int sockfd, char* buf, size_t len, int flags, sockaddr_in* src_addr, int* addrlen);
+
+	// On the host's sequencer thread: takes the clients' V5 messages waiting at the head of the engine
+	// socket and hands them to the sequencer. Stops at the first datagram that is the engine's.
+	static void PollForSequencer();
 };

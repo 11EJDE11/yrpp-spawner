@@ -60,6 +60,7 @@ int V5HostClocked::EqualDelayPercent = 50;
 int V5HostClocked::AutoGainPercent = 15;
 bool V5HostClocked::PauseWhenUnheard = true;
 bool V5HostClocked::MoveHost = true;
+bool V5HostClocked::SequencerReads = true;
 volatile int V5HostClocked::EngineSocket = -1;
 unsigned int V5HostClocked::Diverted = 0;
 bool V5HostClocked::Auto = false;
@@ -164,6 +165,8 @@ namespace
 		host.MaxDatagram = MaxDatagram - TermTrailer;
 		// A game switching mid-way has everyone in it already: those who don't answer soon are gone.
 		host.StartBarrierSeconds = V5HostClocked::Auto || g_restart ? 20 : 120;
+		if (V5HostClocked::SequencerReads)
+			host.PollInput = V5Relay::PollForSequencer;
 		return host;
 	}
 
@@ -590,6 +593,22 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 	}
 
 	return true;
+}
+
+bool V5HostClocked::ForSequencer(const char* datagram, int len)
+{
+	if (!Enabled || len < 9 || !V5Host::IsRunning())
+		return false;
+
+	const auto* data = reinterpret_cast<const uint8_t*>(datagram);
+	uint32_t magic, gameId;
+	std::memcpy(&magic, data, sizeof(magic));
+	std::memcpy(&gameId, data + 5, sizeof(gameId));
+	if (magic != Magic || data[4] >= 0x80 || gameId != GameId())
+		return false;
+
+	// As Divert takes them: the takeover's and a handover's own go there.
+	return !IsTakeoverMessage(data, len) && !V5Host::IsHandoverPart(data, len);
 }
 
 void V5HostClocked::OnNewHost(int house, uint32_t term)

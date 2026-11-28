@@ -75,6 +75,14 @@ namespace V5HostClocked
 	// clearly worse than that player's would be (beta26: the host's line +200 ms -> everyone +200 for good).
 	extern bool MoveHost;
 
+	// The host's sequencer reads the players' orders off the engine socket itself, every 1 ms, instead
+	// of waiting for the game thread's next read (once a main loop pass: a host slow at drawing held
+	// everyone's orders back by up to a frame).
+	extern bool SequencerReads;
+
+	// A datagram the sequencer may take straight off the socket: a client's message for it.
+	bool ForSequencer(const char* datagram, int len);
+
 	// The decision, executed on every machine on the same frame (EventTypeExt::HostClockedSwitch).
 	void OnSwitchEvent(int startFrame, int hostHouse);
 

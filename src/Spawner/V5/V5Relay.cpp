@@ -33,9 +33,30 @@
 #include "V5.h"
 #include "V5Net.h"
 #include "V5HostClocked.h"
+#include "V5Host.h"
 #include "../NetHack.h"
 
 #include <Utilities/Debug.h>
+
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+namespace
+{
+	// Held by whoever reads the engine socket: the game thread (RecvFrom) or the sequencer's
+	// (PollForSequencer, which only tries it, so a game thread stopping the sequencer while it holds
+	// it can't deadlock), so a datagram peeked at is the one then taken.
+	std::recursive_mutex g_readLock;
+
+	// The socket's byte count when its head was last left for the engine: nothing to look at again
+	// until that changes (a peek re-enables FD_READ, and would post the game a message each time).
+	u_long g_leftAt = ~0ul;
+
+	// What the sequencer took itself, logged now and then by the game thread.
+	std::atomic<unsigned int> g_taken { 0 };
+	DWORD g_lastTakenLog = 0;
+}
 
 int WINAPI V5Relay::SendTo(int sockfd, char* buf, size_t len, int flags, sockaddr_in* dest_addr, int addrlen)
 {
@@ -79,6 +100,15 @@ int WINAPI V5Relay::RecvFrom(int sockfd, char* buf, size_t len, int flags, socka
 		// whose frames ran long read slower than the datagrams came: they queued in the socket
 		// for up to a second and overflowed its buffer. Read on past V5's own here instead, so
 		// the socket is emptied of them on every read.
+		std::lock_guard<std::recursive_mutex> lock(g_readLock);
+		g_leftAt = ~0ul;
+
+		if (g_taken.load() && GetTickCount() - g_lastTakenLog > 30000)
+		{
+			g_lastTakenLog = GetTickCount();
+			Debug::Log("[V5] the sequencer has taken %u datagrams off the socket itself; the game thread %u\n",
+				g_taken.load(), V5HostClocked::Diverted);
+		}
 		for (int i = 0; i < 256; ++i)
 		{
 			const unsigned int before = V5HostClocked::Diverted;
@@ -118,4 +148,78 @@ int WINAPI V5Relay::RecvFrom(int sockfd, char* buf, size_t len, int flags, socka
 	}
 
 	return -1;
+}
+
+void V5Relay::PollForSequencer()
+{
+	const int sockfd = V5HostClocked::EngineSocket;
+	if (sockfd < 0 || V5::RelayActive)
+		return;
+
+	std::unique_lock<std::recursive_mutex> lock(g_readLock, std::try_to_lock);
+	if (!lock.owns_lock())
+		return;
+
+	for (int i = 0; i < 64; ++i)
+	{
+		u_long pending = 0;
+		if (ioctlsocket(sockfd, FIONREAD, &pending) != 0 || pending == 0 || pending == g_leftAt)
+			return;
+
+		char datagram[2048];
+		sockaddr_in from {};
+		int fromLen = sizeof(from);
+		const int n = recvfrom(sockfd, datagram, sizeof(datagram), MSG_PEEK, reinterpret_cast<sockaddr*>(&from), &fromLen);
+		if (n == SOCKET_ERROR)
+		{
+			g_leftAt = pending;
+			return;
+		}
+
+		// As Tunnel::RecvFrom and NetHack::RecvFrom see it.
+		const char* payload = datagram;
+		int len = n;
+		u_short port = from.sin_port;
+		u_long ip = from.sin_addr.s_addr;
+		if (Tunnel::Port)
+		{
+			uint16_t to = 0;
+			if (n >= 5)
+				std::memcpy(&to, datagram + 2, 2);
+			if (n < 5 || to != Tunnel::Id)
+			{
+				g_leftAt = pending;
+				return;
+			}
+			std::memcpy(&port, datagram, 2);
+			ip = 0;
+			payload += 4;
+			len -= 4;
+		}
+
+		int peer = -1;
+		for (int p = 0; p < (int)std::size(ListAddress::Array); ++p)
+		{
+			const auto& player = ListAddress::Array[p];
+			if (ip == player.Ip && (!NetHack::RequirePortMatch || port == player.Port))
+			{
+				peer = p;
+				break;
+			}
+		}
+
+		if (peer < 0 || !V5HostClocked::ForSequencer(payload, len))
+		{
+			g_leftAt = pending;
+			return;
+		}
+
+		// The same datagram: nobody else reads while the lock is held.
+		fromLen = sizeof(from);
+		if (recvfrom(sockfd, datagram, sizeof(datagram), 0, reinterpret_cast<sockaddr*>(&from), &fromLen) != n)
+			return;
+		g_leftAt = ~0ul;
+		++g_taken;
+		V5Host::Deliver(peer, reinterpret_cast<const uint8_t*>(payload), len);
+	}
 }
