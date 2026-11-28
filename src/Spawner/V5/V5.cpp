@@ -179,6 +179,16 @@ namespace
 	std::vector<EventClass> g_heldForSwitch;
 	bool g_switched = false;
 
+	// After the switch, the lockstep's FRAMESYNC keeps going out for a while, as Wait_To_Exit sends it at
+	// the end of a game: a player still a frame or two short of the switch needs one more from each of the
+	// others, and the lockstep never resends one (switch18: a lagging player lost RU -> BR's last four at
+	// 12% loss and waited at frame 1044 until the 22 s kick, then left).
+	constexpr DWORD LockstepTailMs = 10000;
+	constexpr DWORD LockstepTailEveryMs = 250;
+	DWORD g_tailUntil = 0;
+	DWORD g_tailLast = 0;
+	int g_tailSent = 0;
+
 	// The lockstep's settings while V5's are in force (ApplyEngineSettings).
 	struct LockstepSettings
 	{
@@ -296,6 +306,9 @@ namespace
 			frame, dropped, (int)g_heldForSwitch.size(), (int)resent.size());
 		g_heldForSwitch.clear();
 		g_switched = true;
+		g_tailUntil = timeGetTime() + LockstepTailMs;
+		g_tailLast = 0;
+		g_tailSent = 0;
 	}
 
 	std::wstring Widen(const std::string& s)
@@ -333,11 +346,36 @@ namespace
 		V5HostClocked::DrainLog();
 	}
 
+	// The lockstep's FRAMESYNC for a while after the switch (see g_tailUntil). With V5's settings in force
+	// (MaxAhead 2, send rate 1) it says "this player's frame, and every command it sent": true, as it
+	// sends the lockstep nothing more. A player still in the lockstep can then run up to the switch, and
+	// still waits for any command packet it hasn't had (the count is in it).
+	void SendLockstepTail()
+	{
+		if (!g_tailUntil)
+			return;
+		const DWORD now = timeGetTime();
+		if ((int)(now - g_tailUntil) >= 0)
+		{
+			Debug::Log("[V5] stopped sending the lockstep's FRAMESYNC after the switch (%d sent)\n", g_tailSent);
+			g_tailUntil = 0;
+			return;
+		}
+		if (g_tailLast && now - g_tailLast < LockstepTailEveryMs)
+			return;
+		g_tailLast = now;
+		const unsigned short mySent = *reinterpret_cast<unsigned short*>(0xAFA400); // Queue_AI_Multiplayer's my_sent
+		reinterpret_cast<void(__fastcall*)(IPXManagerClass*, short)>(0x64A000)(&IPXManagerClass::Instance, (short)mySent); // Send_FrameSync
+		++g_tailSent;
+	}
+
 	// Keeps the window and the battlefield responsive while we wait on the network, the way
 	// Wait_For_Players does.
 	void PumpWhileWaiting(DWORD waitedMs)
 	{
 		static DWORD lastUi = 0;
+
+		SendLockstepTail();
 
 		// A host-clocked game's V5 datagrams arrive on the engine socket, which is read only when
 		// its window messages are handled - as WWKeyboardClass::Check (0x54F000) has them handled.
@@ -1187,6 +1225,7 @@ namespace
 		g_endReason.clear();
 		g_heldForSwitch.clear();
 		g_switched = false;
+		g_tailUntil = 0;
 		g_dumped = false;
 		g_handledPauseId = -1;
 		g_desyncPaused = false;
@@ -1416,6 +1455,7 @@ void V5::QueueAI()
 
 	if (StartFrame > 0 && !g_switched)
 		SwitchFromLockstep(Unsorted::CurrentFrame);
+	SendLockstepTail();
 
 	DrainNetLog();
 
