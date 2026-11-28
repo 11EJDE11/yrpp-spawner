@@ -70,6 +70,9 @@
 #include <cstring>
 #include <vector>
 
+void NetStress_WaitQuit(unsigned long waitedMs); // Misc/NetStress.cpp: a test option, nothing unless set
+bool NetStress_LeaveSilently();                   // Misc/NetStress.cpp: the control for the above
+
 namespace
 {
 	using namespace KickAgreement;
@@ -1068,7 +1071,7 @@ bool KickAgreement::Handle_Global_Packet(const ExtGlobalPacketType* packet, cons
 		&& kick.TargetID != Me() && !Crashed[kick.TargetID] && CutoffFrame[kick.TargetID] < 0 && Connected(kick.TargetID))
 	{
 		Crashed[kick.TargetID] = true;
-		Debug::Log("[KickAgreement] House %d's game crashed (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
+		Debug::Log("[KickAgreement] House %d's game crashed or left (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
 	}
 
 	if (!Applicable())
@@ -1160,6 +1163,10 @@ void KickAgreement::Update()
 		Remove_Everyone();
 	}
 
+	// Test only (NetStress WaitQuitMs): a player quitting from the wait dialog.
+	if (LastFrameTick != 0)
+		NetStress_WaitQuit(now - LastFrameTick);
+
 	// A player whose game crashed, once no other removal is open.
 	if (!Decision.Active && !VotedOutLogged && Applicable())
 	{
@@ -1174,7 +1181,7 @@ void KickAgreement::Update()
 			}
 			if ((house == Master() ? Deputy() : Master()) == Me())
 			{
-				Debug::Log("[KickAgreement] Removing house %d: its game crashed.\n", house);
+				Debug::Log("[KickAgreement] Removing house %d: its game crashed or left.\n", house);
 				Start_Decision(house, -1, true);
 			}
 			break;
@@ -1321,13 +1328,15 @@ void KickAgreement::Reset()
 	Cancelled.clear();
 }
 
-void KickAgreement::On_Crash()
+namespace
 {
-	auto& ipx = IPXManagerClass::Instance;
-	if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !SessionClass::IsMultiplayer() || !HouseClass::CurrentPlayer
-		|| ipx.NumConnections < 1)
-		return;
-	CrashSent = true;
+	void Ask_Own_Removal(const char* why)
+	{
+		auto& ipx = IPXManagerClass::Instance;
+		if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !SessionClass::IsMultiplayer() || !HouseClass::CurrentPlayer
+			|| ipx.NumConnections < 1)
+			return;
+		CrashSent = true;
 
 	// Sent as a vote: the player is gone for sure, so nobody waits to see whether others still hear it.
 	// In a 1v1 it goes to the other player, who removes this one by itself.
@@ -1337,8 +1346,8 @@ void KickAgreement::On_Crash()
 	if (!Valid_House(decider))
 		return;
 
-	Debug::Log("[KickAgreement] This game has crashed at frame %d; asking house %d to remove this player now.\n",
-		Unsorted::CurrentFrame, decider);
+	Debug::Log("[KickAgreement] %s at frame %d; asking house %d to remove this player now.\n",
+		why, Unsorted::CurrentFrame, decider);
 
 	ExtGlobalPacketType packet {};
 	packet.Command = EXT_NET_KICK_REQUEST;
@@ -1355,6 +1364,33 @@ void KickAgreement::On_Crash()
 		Sleep(15);
 		Broadcast(packet);
 	}
+	}
+}
+
+void KickAgreement::On_Crash()
+{
+	Ask_Own_Removal("This game has crashed");
+}
+
+void KickAgreement::On_Leave(int retcode)
+{
+	if (NetStress_LeaveSilently())
+		return;
+
+	char why[96];
+	sprintf_s(why, "Leaving from the wait for players (it returned %d)", retcode);
+	Ask_Own_Removal(why);
+}
+
+// Queue_AI_Multiplayer, just after Wait_For_Players returned other than "go on" (0x648081 is
+// `mov eax, Session`): the player quit from the wait dialog, or the wait gave up. The game ends here
+// without a word to the others; a player quitting while the rest waited for someone killed made them
+// wait a whole timeout more for the quitter, and each further quit another.
+DEFINE_HOOK(0x648081, QueueAIMultiplayer_WaitFailed_AskOwnRemoval, 0x5)
+{
+	GET(int, retcode, ESI);
+	KickAgreement::On_Leave(retcode);
+	return 0;
 }
 
 void KickAgreement::Before_Execute_DoList()

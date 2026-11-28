@@ -75,6 +75,9 @@ namespace NetStress
 		int CrashFrame;
 		wchar_t CrashName[32];
 		int RenderBusyMs; // extra time in each drawn frame (a PC slow at drawing, as most slow PCs are)
+		int WaitQuitMs;   // WaitQuitName clicks Leave on the wait dialog once it has waited this long
+		wchar_t WaitQuitName[32];
+		bool WaitQuitSilent; // the control: the quitter leaves without a word, as before
 	} Config;
 
 	std::mt19937 Generator;
@@ -108,6 +111,11 @@ namespace NetStress
 		Config.CrashFrame = GetPrivateProfileIntA("NetStress", "CrashFrame", 0, path);
 		GetPrivateProfileStringW(L"NetStress", L"CrashName", L"", Config.CrashName, (DWORD)std::size(Config.CrashName),
 			std::wstring(path, path + strlen(path)).c_str());
+		// WaitQuitMs=T, WaitQuitName=N: player N clicks Leave Game on the wait dialog after waiting T ms.
+		Config.WaitQuitMs = GetPrivateProfileIntA("NetStress", "WaitQuitMs", 0, path);
+		GetPrivateProfileStringW(L"NetStress", L"WaitQuitName", L"", Config.WaitQuitName, (DWORD)std::size(Config.WaitQuitName),
+			std::wstring(path, path + strlen(path)).c_str());
+		Config.WaitQuitSilent = GetPrivateProfileIntA("NetStress", "WaitQuitSilent", 0, path) != 0;
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
 		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
 		// Once by default, as a one-off fault would; every time the frame comes round (after a load) with this.
@@ -228,6 +236,39 @@ void NetStress_RenderBusy()
 	QueryPerformanceFrequency(&f);
 	QueryPerformanceCounter(&t0);
 	do { QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 1000 < (long long)Config.RenderBusyMs * f.QuadPart);
+}
+
+// Called from Call_Back, which the wait for players runs too: once this player has waited long enough,
+// its Leave Game button is clicked (the dialog's result, dword_B04468 = 2, Wait_For_Players returns 8).
+void NetStress_WaitQuit(unsigned long waitedMs)
+{
+	using namespace NetStress;
+
+	if (!Config.Loaded)
+		LoadConfig();
+
+	auto const pPlayer = HouseClass::CurrentPlayer;
+	if (Config.WaitQuitMs <= 0 || waitedMs < static_cast<unsigned long>(Config.WaitQuitMs) || !Config.WaitQuitName[0]
+		|| !pPlayer || _wcsicmp(pPlayer->UIName, Config.WaitQuitName) != 0 || !SessionClass::IsMultiplayer())
+		return;
+
+	static bool logged = false;
+	if (!logged)
+	{
+		logged = true;
+		Debug::Log("[NetStress] Clicking Leave Game on the wait dialog after %lu ms at frame %d.\n", waitedMs,
+			(int)Unsorted::CurrentFrame);
+	}
+	*reinterpret_cast<int*>(0xB04468) = 2;
+}
+
+// Test only: whether a player leaving from the wait dialog stays silent (the old way, for a control).
+bool NetStress_LeaveSilently()
+{
+	using namespace NetStress;
+	if (!Config.Loaded)
+		LoadConfig();
+	return Config.WaitQuitSilent;
 }
 
 // Main_Loop after the message list update, outside the game logic, where clicks are handled.
