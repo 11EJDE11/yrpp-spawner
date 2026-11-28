@@ -59,6 +59,7 @@ bool V5HostClocked::EqualDelay = true;
 int V5HostClocked::EqualDelayPercent = 50;
 int V5HostClocked::AutoGainPercent = 15;
 bool V5HostClocked::PauseWhenUnheard = true;
+bool V5HostClocked::MoveHost = true;
 volatile int V5HostClocked::EngineSocket = -1;
 unsigned int V5HostClocked::Diverted = 0;
 bool V5HostClocked::Auto = false;
@@ -87,6 +88,12 @@ namespace
 
 	// The highest term this player's client has followed.
 	uint32_t g_hostTerm = 1;
+
+	// Moving the sequencer away from this machine (MoveHost): its player plays on as a client of the
+	// new host, and the frozen sequencer here stops once everyone has been told.
+	bool g_movingAway = false;
+	DWORD g_moveStartMs = 0;
+	DWORD g_lastMoveMs = 0;   // when the sequencer last came here or left (no move within a minute of it)
 
 	// A V5 datagram to a peer, through the game's connection to it, as NetHack::SendTo sends the
 	// engine's - but on its own, with no bundling. Tunnel::SendTo builds everything on the stack,
@@ -123,7 +130,9 @@ namespace
 	{
 		if (peer == V5Host::LocalPeer)
 		{
-			V5Net::Deliver(data, len);
+			// Moving away: this player's client follows the new host already.
+			if (!(g_movingAway && !V5HostClocked::IsHost))
+				V5Net::Deliver(data, len);
 			return;
 		}
 
@@ -543,8 +552,16 @@ bool V5HostClocked::Divert(int peer, const char* datagram, int len)
 	if (!TakeoverFromOldHost(house, term, data, len))
 		return true;
 
-	if (V5Host::IsRunning())
+	if (V5Host::IsRunning() && !(g_movingAway && !IsHost))
 	{
+		// Moving the sequencer away: the new host's frames, before (or instead of) word of it.
+		if (g_movingAway && V5Host::IsHandingOver() && term > V5Host::Term() && house >= 0)
+		{
+			OnNewHost(house, term);
+			V5Net::Deliver(data, len);
+			return true;
+		}
+
 		// This machine sequences; another that has taken over from it means it was given up on.
 		if (V5Host::IsHandingOver() || term <= V5Host::Term() || house < 0)
 			return true;
@@ -584,6 +601,7 @@ void V5HostClocked::OnNewHost(int house, uint32_t term)
 
 	if (house == MyHouse())
 	{
+		g_lastMoveMs = GetTickCount();
 		if (!IsHost)
 		{
 			Debug::Log("[V5] this player is the host now\n");
@@ -638,6 +656,28 @@ namespace
 	int g_rttVar[MaxHouses][MaxHouses];
 	int g_loss[MaxHouses][MaxHouses];     // a's measure of what it loses from b, per mille; -1 unknown
 	int g_lossBase[MaxHouses][2];         // this player's counts at its last report: received, missed
+
+	// After the switch the engine's acked packets stop, and with them the round trips above: the
+	// players ping each other (EXT_NET_V5_PING) and report those, into a matrix of their own.
+	constexpr DWORD PingEveryMs = 1000;
+	constexpr int PingLossWindow = 20;    // pings counted for loss, all sent at least 2 s before a report
+	struct PingStats
+	{
+		double Srtt = -1, Var = 0;
+		int Samples = 0;
+		uint64_t Answered = 0;            // bit seq % 64: that ping was answered
+	};
+	PingStats g_ping[MaxHouses];
+	uint32_t g_pingSeq = 0;
+	DWORD g_lastPingMs = 0;
+	int g_pRtt[MaxHouses][MaxHouses];
+	int g_pVar[MaxHouses][MaxHouses];
+	int g_pLoss[MaxHouses][MaxHouses];
+	bool g_pReported[MaxHouses] = {};
+	DWORD g_switchSeenMs = 0;
+	int g_moveHouse = -1, g_moveStreak = 0, g_moves = 0;
+	constexpr int MoveAfterReports = 3;   // the same better host in this many reports in a row (~15 s)
+	constexpr int MaxMoves = 3;           // moves of the sequencer away from one machine
 	bool g_reported[MaxHouses] = {};
 	bool g_switchSent = false;
 	bool g_switchSeen = false;
@@ -730,6 +770,70 @@ namespace
 	// LAN that measured 13, and 116 / 199 ms for links that measured 78 / 162.
 	constexpr double LinkOverheadMs = 10.0;
 
+	int PingRtt(int a, int b)
+	{
+		const int ab = g_pRtt[a][b], ba = g_pRtt[b][a];
+		return ab < 0 ? ba : ba < 0 ? ab : std::max(ab, ba);
+	}
+
+	double PingPatchiness(int a, int b)
+	{
+		const int var = std::max(g_pVar[a][b], g_pVar[b][a]);
+		const int loss = std::max(g_pLoss[a][b], g_pLoss[b][a]);
+		return 2.0 * std::max(0, var) + 0.3 * std::max(0, loss);
+	}
+
+	struct HostScore
+	{
+		bool Known = false;
+		double Delay = 0, Mean = 0, Worst = 0, Score = 0, Tie = 0, Patchy = 0;
+	};
+
+	// Everyone's delay with house h sequencing, from the lockstep's round trips or (pings) those
+	// measured after the switch.
+	HostScore ScoreHost(int h, const std::vector<int>& houses, bool pings)
+	{
+		HostScore out;
+		double sum = 0, worst = 0, nearest = -1, patchy = 0, scoreWorst = 0;
+		for (int i : houses)
+		{
+			if (i == h)
+				continue;
+			const int rtt = pings ? PingRtt(i, h) : Rtt(i, h);
+			if (rtt < 0)
+				return out;
+			const double d = rtt + LinkOverheadMs;
+			sum += d;
+			worst = std::max(worst, d);
+			nearest = nearest < 0 ? rtt : std::min(nearest, (double)rtt);
+			const double p = pings ? PingPatchiness(i, h) : Patchiness(i, h);
+			patchy += p;
+			scoreWorst = std::max(scoreWorst, d + p);
+		}
+
+		// The host's own orders wait as long as the best-placed other player's.
+		const double own = nearest + LinkOverheadMs;
+		sum += own;
+		worst = std::max(worst, own);
+		const double mean = sum / houses.size();
+		// With EqualDelay everyone waits EqualDelayPercent of the way to the farthest player (V5Host
+		// HoldMs), so at 100 the worst link is everyone's delay: by the mean, five16 picked AU (mean 146,
+		// worst 293; all measured 277-279 ms) over USW (mean 150, worst 176).
+		const double share = std::clamp(V5HostClocked::EqualDelayPercent, 0, 100) / 100.0;
+		const double delay = V5HostClocked::EqualDelay ? mean + (worst - mean) * share : mean;
+		// Chosen by the score (delay and patchiness); the switch is decided on the delay alone, as the
+		// lockstep suffers loss too (12% lost: lockstep 451-491 ms, host-clocked 146-161).
+		scoreWorst = std::max(scoreWorst, own);
+		out.Known = true;
+		out.Delay = delay;
+		out.Mean = mean;
+		out.Worst = worst;
+		out.Score = delay + patchy / houses.size();
+		out.Tie = V5HostClocked::EqualDelay ? mean : scoreWorst;
+		out.Patchy = patchy / houses.size();
+		return out;
+	}
+
 	// The game master: whether the game would be better host-clocked, and with whom sequencing.
 	void Decide()
 	{
@@ -774,53 +878,18 @@ namespace
 		double bestMean = 0, bestMax = 0, bestScore = 0, bestTie = 0, bestPatchy = 0, bestPlainMean = 0;
 		for (int h : houses)
 		{
-			double sum = 0, worst = 0, nearest = -1, patchy = 0, scoreWorst = 0;
-			bool known = true;
-			for (int i : houses)
-			{
-				if (i == h)
-					continue;
-				const int rtt = Rtt(i, h);
-				if (rtt < 0)
-				{
-					known = false;
-					break;
-				}
-				const double d = rtt + LinkOverheadMs;
-				sum += d;
-				worst = std::max(worst, d);
-				nearest = nearest < 0 ? rtt : std::min(nearest, (double)rtt);
-				const double p = Patchiness(i, h);
-				patchy += p;
-				scoreWorst = std::max(scoreWorst, d + p);
-			}
-			if (!known)
+			const HostScore s = ScoreHost(h, houses, false);
+			if (!s.Known)
 				continue;
-
-			// The host's own orders wait as long as the best-placed other player's.
-			const double own = nearest + LinkOverheadMs;
-			sum += own;
-			worst = std::max(worst, own);
-			const double mean = sum / houses.size();
-			// With EqualDelay everyone waits EqualDelayPercent of the way to the farthest player (V5Host
-			// HoldMs), so at 100 the worst link is everyone's delay: by the mean, five16 picked AU (mean 146,
-			// worst 293; all measured 277-279 ms) over USW (mean 150, worst 176).
-			const double share = std::clamp(V5HostClocked::EqualDelayPercent, 0, 100) / 100.0;
-			const double delay = V5HostClocked::EqualDelay ? mean + (worst - mean) * share : mean;
-			// Chosen by the score (delay and patchiness); the switch is decided on the delay alone, as the
-			// lockstep suffers loss too (12% lost: lockstep 451-491 ms, host-clocked 146-161).
-			const double score = delay + patchy / houses.size();
-			scoreWorst = std::max(scoreWorst, own);
-			const double tie = V5HostClocked::EqualDelay ? mean : scoreWorst;
-			if (best < 0 || score < bestScore - 1 || (score <= bestScore + 1 && tie < bestTie))
+			if (best < 0 || s.Score < bestScore - 1 || (s.Score <= bestScore + 1 && s.Tie < bestTie))
 			{
 				best = h;
-				bestMean = delay;
-				bestPlainMean = mean;
-				bestMax = worst;
-				bestScore = score;
-				bestTie = tie;
-				bestPatchy = patchy / houses.size();
+				bestMean = s.Delay;
+				bestPlainMean = s.Mean;
+				bestMax = s.Worst;
+				bestScore = s.Score;
+				bestTie = s.Tie;
+				bestPatchy = s.Patchy;
 			}
 		}
 
@@ -869,6 +938,230 @@ namespace
 	}
 }
 
+namespace
+{
+	// The players still in the game (this one, and those it has a connection to) that have reported
+	// (from the pings: pings), or none if some haven't.
+	std::vector<int> ReportedHouses(bool pings)
+	{
+		auto& ipx = IPXManagerClass::Instance;
+		bool connected[MaxHouses] = {};
+		for (int i = 0; i < (int)ipx.NumConnections; ++i)
+		{
+			if (ipx.Connection[i] && ipx.Connection[i]->ID >= 0 && ipx.Connection[i]->ID < MaxHouses)
+				connected[ipx.Connection[i]->ID] = true;
+		}
+		if (MyHouse() >= 0 && MyHouse() < MaxHouses)
+			connected[MyHouse()] = true;
+
+		std::vector<int> houses;
+		int present = 0;
+		for (int h = 0; h < MaxHouses; ++h)
+		{
+			present += connected[h] ? 1 : 0;
+			if ((pings ? g_pReported[h] : g_reported[h]) && connected[h])
+				houses.push_back(h);
+		}
+		if ((int)houses.size() < present || houses.size() < 2)
+			houses.clear();
+		return houses;
+	}
+
+	void SendPings()
+	{
+		const DWORD now = timeGetTime();
+		if (now - g_lastPingMs < PingEveryMs || MyHouse() < 0)
+			return;
+		g_lastPingMs = now;
+
+		const uint32_t seq = g_pingSeq++;
+		for (auto& p : g_ping)
+			p.Answered &= ~(1ull << (seq % 64));
+
+		ExtGlobalPacketType packet {};
+		packet.Command = EXT_NET_V5_PING;
+		packet.Ping.FromID = (char)MyHouse();
+		packet.Ping.ToID = -1;
+		packet.Ping.Echo = 0;
+		packet.Ping.Seq = seq;
+		packet.Ping.SentMs = now;
+		BroadcastGlobal(packet);
+	}
+
+	void HandlePing(const ExtGlobalPacketType& packet, IPXAddressClass* address)
+	{
+		const auto& ping = packet.Ping;
+		const int me = MyHouse();
+		if (me < 0 || ping.FromID < 0 || ping.FromID >= MaxHouses || ping.FromID == me)
+			return;
+
+		if (!ping.Echo)
+		{
+			// Straight back to the one that sent it; the engine sends it with its next service.
+			if (!address)
+				return;
+			ExtGlobalPacketType reply = packet;
+			reply.Ping.ToID = ping.FromID;
+			reply.Ping.FromID = (char)me;
+			reply.Ping.Echo = 1;
+			IPXManagerClass::Instance.Send_Global_Message(&reply, sizeof(reply), 0, address, 0, 0);
+			return;
+		}
+
+		if (ping.ToID != me || g_pingSeq - ping.Seq > 60)
+			return;
+		auto& p = g_ping[(int)ping.FromID];
+		p.Answered |= 1ull << (ping.Seq % 64);
+		const double rtt = (double)(timeGetTime() - ping.SentMs);
+		if (p.Srtt < 0)
+		{
+			p.Srtt = rtt;
+			p.Var = rtt / 4;
+		}
+		else
+		{
+			p.Var = 0.75 * p.Var + 0.25 * std::abs(rtt - p.Srtt);
+			p.Srtt = 0.875 * p.Srtt + 0.125 * rtt;
+		}
+		++p.Samples;
+	}
+
+	// This player's pings to the others, as a LINKS report.
+	void ReportPings()
+	{
+		const int me = MyHouse();
+		if (me < 0 || me >= MaxHouses)
+			return;
+
+		ExtGlobalPacketType packet {};
+		packet.Command = EXT_NET_V5_LINKS;
+		packet.Links.FromID = (char)me;
+		packet.Links.Pings = 1;
+
+		auto& ipx = IPXManagerClass::Instance;
+		int count = 0;
+		for (int i = 0; i < (int)ipx.NumConnections && count < 8; ++i)
+		{
+			const auto* connection = ipx.Connection[i];
+			if (!connection || connection->ID < 0 || connection->ID >= MaxHouses)
+				continue;
+			const int h = connection->ID;
+			const auto& p = g_ping[h];
+			if (p.Samples < 3)
+				continue;
+
+			// Loss: pings not answered among those sent 2-22 s ago, one way taken as half.
+			int loss = 0;
+			if (g_pingSeq >= (uint32_t)PingLossWindow + 2)
+			{
+				int missing = 0;
+				for (uint32_t k = g_pingSeq - 2 - PingLossWindow; k < g_pingSeq - 2; ++k)
+					missing += ((p.Answered >> (k % 64)) & 1) ? 0 : 1;
+				loss = missing * 1000 / PingLossWindow / 2;
+			}
+
+			auto& entry = packet.Links.Entries[count++];
+			entry.HouseID = (char)h;
+			entry.RttMs = (uint16_t)std::clamp(p.Srtt, 0.0, 65535.0);
+			entry.VarMs = (uint16_t)std::clamp(p.Var, 0.0, 65535.0);
+			packet.Links.LossPermille[count - 1] = (uint16_t)loss;
+			g_pRtt[me][h] = entry.RttMs;
+			g_pVar[me][h] = entry.VarMs;
+			g_pLoss[me][h] = loss;
+		}
+		packet.Links.Count = (char)count;
+		g_pReported[me] = count > 0;
+		BroadcastGlobal(packet);
+	}
+
+	// The host: whether another player sequencing would now be clearly better for everyone.
+	void ConsiderMove()
+	{
+		const int me = MyHouse();
+		const DWORD now = GetTickCount();
+		const auto houses = ReportedHouses(true);
+		if (houses.empty() || now - g_switchSeenMs < 30000)
+			return;
+
+		const HostScore here = ScoreHost(me, houses, true);
+		if (!here.Known)
+			return;
+
+		int best = -1;
+		HostScore top;
+		for (int h : houses)
+		{
+			const HostScore s = ScoreHost(h, houses, true);
+			if (s.Known && (best < 0 || s.Score < top.Score - 1 || (s.Score <= top.Score + 1 && s.Tie < top.Tie)))
+			{
+				best = h;
+				top = s;
+			}
+		}
+
+		// The same rule as switching from the lockstep: at least 20 ms and AutoGainPercent better.
+		const double need = std::max(20.0, V5HostClocked::AutoGainPercent / 100.0 * here.Score);
+		const bool better = best >= 0 && best != me && here.Score - top.Score >= need;
+		g_moveStreak = better ? (best == g_moveHouse ? g_moveStreak + 1 : 1) : 0;
+		g_moveHouse = better ? best : -1;
+
+		Debug::Log("[V5] frame %d: sequencing here: delay %.0f ms (score %.0f); best house %d: delay %.0f (score %.0f) -> %s\n",
+			(int)Unsorted::CurrentFrame, here.Delay, here.Score, best, top.Delay, top.Score,
+			!better ? "stay" : g_moveStreak < MoveAfterReports ? "better" : "move");
+		if (better)
+		{
+			for (int h : houses)
+			{
+				char row[160] = "";
+				int len = 0;
+				for (int i : houses)
+					if (i != h && len < (int)sizeof(row) - 24)
+						len += sprintf_s(row + len, sizeof(row) - len, " %d:%d/%d/%d", i, PingRtt(i, h),
+							std::max(g_pVar[i][h], g_pVar[h][i]), std::max(g_pLoss[i][h], g_pLoss[h][i]));
+				Debug::Log("[V5]   house %d pings (house:rtt/var ms/loss per mille):%s\n", h, row);
+			}
+		}
+
+		if (g_moveStreak < MoveAfterReports || g_moves >= MaxMoves || (g_lastMoveMs && now - g_lastMoveMs < 60000))
+			return;
+
+		const int to = V5Host::BeginMove(best);
+		if (to < 0)
+		{
+			Debug::Log("[V5] couldn't move the sequencer to house %d\n", best);
+			return;
+		}
+		g_movingAway = true;
+		g_moveStartMs = now;
+		g_lastMoveMs = now;
+		g_moveStreak = 0;
+		++g_moves;
+		Debug::Log("[V5] moving the sequencer to house %d (offered to house %d)\n", best, to);
+	}
+
+	// The old host, once the new one has everyone: its frozen sequencer stops.
+	void FinishMove()
+	{
+		if (!g_movingAway)
+			return;
+		if (!V5Host::IsRunning())
+		{
+			g_movingAway = false;
+			return;
+		}
+		if (V5HostClocked::IsHost)
+			return;
+		if (V5Host::HandoverDone() || GetTickCount() - g_moveStartMs > 15000)
+		{
+			Debug::Log("[V5] the sequencer moved to house %d; the one here stops after %lums\n",
+				V5HostClocked::CurrentHostHouse(), GetTickCount() - g_moveStartMs);
+			V5Host::Stop();
+			V5HostClocked::DrainLog();
+			g_movingAway = false;
+		}
+	}
+}
+
 void V5HostClocked::ConfigureAuto()
 {
 	const auto* pConfig = Spawner::GetConfig();
@@ -885,6 +1178,18 @@ void V5HostClocked::ConfigureAuto()
 	std::memset(g_rttVar, -1, sizeof(g_rttVar));
 	std::memset(g_loss, -1, sizeof(g_loss));
 	std::memset(g_lossBase, 0, sizeof(g_lossBase));
+	std::memset(g_pRtt, -1, sizeof(g_pRtt));
+	std::memset(g_pVar, -1, sizeof(g_pVar));
+	std::memset(g_pLoss, -1, sizeof(g_pLoss));
+	std::fill(std::begin(g_pReported), std::end(g_pReported), false);
+	std::fill(std::begin(g_ping), std::end(g_ping), PingStats {});
+	g_pingSeq = 0;
+	g_lastPingMs = 0;
+	g_moveHouse = -1;
+	g_moveStreak = 0;
+	g_moves = 0;
+	g_movingAway = false;
+	g_lastMoveMs = 0;
 	Debug::Log("[V5] automatic host-clocking: %d players start in the lockstep\n", Players);
 }
 
@@ -893,19 +1198,37 @@ void V5HostClocked::Tick()
 	if (!Auto || !SessionClass::IsMultiplayer())
 		return;
 
+	// Host-clocked: the pings that replace the engine's round trips, and a move of the sequencer.
+	const bool hostClocked = g_switchSeen && V5::Active;
+	if (hostClocked)
+	{
+		SendPings();
+		FinishMove();
+	}
+
 	const int frame = Unsorted::CurrentFrame;
 	if (frame - g_lastReport < ReportEvery)
 		return;
 	g_lastReport = frame;
 
-	Report();
+	if (hostClocked)
+		ReportPings();
+	else
+		Report();
 
 	if (!g_switchSent && !g_switchSeen && frame >= DecideFrom && MyHouse() == SessionClass::Instance.MasterPlayerID())
 		Decide();
+	else if (hostClocked && MoveHost && IsHost && !g_movingAway && V5Host::IsRunning() && !V5Host::IsHandingOver())
+		ConsiderMove();
 }
 
-bool V5HostClocked::HandleGlobalPacket(const ExtGlobalPacketType* packet)
+bool V5HostClocked::HandleGlobalPacket(const ExtGlobalPacketType* packet, IPXAddressClass* address)
 {
+	if (packet && packet->Command == EXT_NET_V5_PING)
+	{
+		HandlePing(*packet, address);
+		return true;
+	}
 	if (!packet || packet->Command != EXT_NET_V5_LINKS)
 		return false;
 
@@ -919,12 +1242,12 @@ bool V5HostClocked::HandleGlobalPacket(const ExtGlobalPacketType* packet)
 		const int to = links.Entries[i].HouseID;
 		if (to >= 0 && to < MaxHouses)
 		{
-			g_rtt[from][to] = links.Entries[i].RttMs;
-			g_rttVar[from][to] = links.Entries[i].VarMs;
-			g_loss[from][to] = links.LossPermille[i];
+			(links.Pings ? g_pRtt : g_rtt)[from][to] = links.Entries[i].RttMs;
+			(links.Pings ? g_pVar : g_rttVar)[from][to] = links.Entries[i].VarMs;
+			(links.Pings ? g_pLoss : g_loss)[from][to] = links.LossPermille[i];
 		}
 	}
-	g_reported[from] = links.Count > 0;
+	(links.Pings ? g_pReported : g_reported)[from] = links.Count > 0;
 	return true;
 }
 
@@ -933,6 +1256,7 @@ void V5HostClocked::OnSwitchEvent(int startFrame, int hostHouse)
 	if (!Auto || g_switchSeen)
 		return;
 	g_switchSeen = true;
+	g_switchSeenMs = GetTickCount();
 
 	IsHost = hostHouse == MyHouse();
 	HostPeer = IsHost ? -1 : PeerOfHouse(hostHouse);

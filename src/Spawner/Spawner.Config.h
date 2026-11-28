@@ -203,6 +203,7 @@ public:
 	bool V5SmoothSwitch;     // switching from the lockstep: start early and ease each player into it
 	int  V5AutoGainPercent;  // Auto switches when host-clocked gains at least 20 ms and this much of the lockstep's delay
 	bool V5PauseWhenUnheard; // the host's clock stops while most players aren't getting its frames
+	bool V5MoveHost;         // Auto: the sequencer moves to another player when that is clearly better
 	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
 	int  V5TakeoverSilenceMs;     // no DOWN this long: the others take over from the host (0 = never)
 	int  V5TakeoverSoloSilenceMs; // the same with one player left (0 = never: it could be that player who went)
@@ -346,6 +347,7 @@ public:
 		, V5SmoothSwitch { false }
 		, V5AutoGainPercent { 15 }
 		, V5PauseWhenUnheard { true }
+		, V5MoveHost { true }
 		, V5HostDelayMs { -1 }
 		, V5TakeoverSilenceMs { 8000 }
 		, V5TakeoverSoloSilenceMs { 0 }

@@ -301,6 +301,7 @@ namespace
 	size_t g_partCursor = 0;                 // the next part of the round to send
 	Clock::time_point g_successorSince {};
 	std::vector<int> g_triedSuccessors;      // houses that didn't take over in time
+	bool g_moving = false;                   // handing over while this player plays on (BeginMove)
 	Clock::time_point g_lastFrozenDown {};
 	bool g_handoverAcked = false;
 	Clock::time_point g_handoverAckedAt {};
@@ -1843,7 +1844,8 @@ namespace
 		int oldest = g_closedThrough;
 		for (auto& [house, s] : g_slots)
 		{
-			if (s.Peer != V5Host::LocalPeer && s.Active())
+			// Moving: this player's own client follows the successor too, and may lack frames as well.
+			if ((s.Peer != V5Host::LocalPeer || g_moving) && s.Active())
 				oldest = std::min(oldest, s.RecvWatermark);
 		}
 
@@ -2251,6 +2253,7 @@ namespace
 		g_handoverAcked = false;
 		g_partCursor = 0;
 		g_triedSuccessors.clear();
+		g_moving = false;
 		g_paused = false;
 		g_pauseId = 0;
 		g_pauseFrame = -1;
@@ -2277,7 +2280,24 @@ namespace
 	}
 }
 
+namespace
+{
+	int StartHandover(bool crashed, int preferred, bool stay);
+}
+
 int V5Host::BeginHandover(bool crashed)
+{
+	return StartHandover(crashed, -1, false);
+}
+
+int V5Host::BeginMove(int house)
+{
+	return StartHandover(false, house, true);
+}
+
+namespace
+{
+int StartHandover(bool crashed, int preferred, bool stay)
 {
 	std::lock_guard<std::mutex> lock(g_lock);
 	if (g_state != GameState::Running || g_frozen)
@@ -2298,14 +2318,20 @@ int V5Host::BeginHandover(bool crashed)
 	}
 	g_held.clear();
 
-	// The host's own player leaves: its EXIT goes in now, so the successor has it.
-	if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer))
+	// The host's own player leaves: its EXIT goes in now, so the successor has it. Moving, it plays on.
+	if (Slot* pLocal = SlotOfPeer(V5Host::LocalPeer); pLocal && !stay)
 		ExitSlot(*pLocal, crashed ? "crashed" : "left the game", true, crashed);
 
 	g_triedSuccessors.clear();
-	Slot* pNext = PickSuccessor();
+	Slot* pNext = nullptr;
+	if (auto it = g_slots.find(preferred); preferred >= 0 && it != g_slots.end() && it->second.Peer != V5Host::LocalPeer
+		&& it->second.Peer != -2 && it->second.Active() && !it->second.DisconnectNotified)
+		pNext = &it->second;
+	if (!pNext)
+		pNext = PickSuccessor();
 	if (!pNext)
 		return -1;
+	g_moving = stay;
 
 	g_frozen = true;
 	g_successor = pNext->House;
@@ -2318,10 +2344,11 @@ int V5Host::BeginHandover(bool crashed)
 	BuildParts();
 	g_lastPartsSent = {};
 
-	LogF("HANDOVER to house %d '%s' (peer %d, rtt %d ms, term %u) at frame %d: %d bytes in %d parts", g_successor,
+	LogF("HANDOVER%s to house %d '%s' (peer %d, rtt %d ms, term %u) at frame %d: %d bytes in %d parts", stay ? " (moving)" : "", g_successor,
 		pNext->Name.c_str(), g_successorPeer, pNext->RttMs, g_handoverTerm, g_closedThrough,
 		(int)g_handoverSnapshot.size(), (int)g_handoverParts.size());
 	return g_successor;
+}
 }
 
 bool V5Host::HandoverDone()

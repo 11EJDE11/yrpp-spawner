@@ -104,6 +104,9 @@ namespace V5Host
 
 	// The host: starts handing over. The successor's house, or -1 if there is nobody to hand to.
 	int BeginHandover(bool crashed = false); // crashed: the host's own house is destroyed, as a lost player's is
+	// Moving the sequencer while this player plays on: to that house (or the next best if it can't be),
+	// with this player's house left in; it follows the new host as a client.
+	int BeginMove(int house);
 	// The host: the successor has taken over and everyone has been told.
 	bool HandoverDone();
 

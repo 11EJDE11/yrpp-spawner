@@ -28,6 +28,7 @@
 #include <cstdint>
 
 struct ExtGlobalPacketType;
+class IPXAddressClass;
 
 namespace V5HostClocked
 {
@@ -68,7 +69,11 @@ namespace V5HostClocked
 
 	// Each main loop pass: reports and, on the game master, the decision.
 	void Tick();
-	bool HandleGlobalPacket(const ExtGlobalPacketType* packet);
+	bool HandleGlobalPacket(const ExtGlobalPacketType* packet, IPXAddressClass* address = nullptr);
+
+	// Host-clocked, on the host: the sequencer moves to another player when its own links have become
+	// clearly worse than that player's would be (beta26: the host's line +200 ms -> everyone +200 for good).
+	extern bool MoveHost;
 
 	// The decision, executed on every machine on the same frame (EventTypeExt::HostClockedSwitch).
 	void OnSwitchEvent(int startFrame, int hostHouse);
