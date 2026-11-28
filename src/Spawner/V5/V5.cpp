@@ -239,6 +239,8 @@ namespace
 		// What the lockstep had queued for this frame or later (FRAMEINFOs and the like).
 		auto& doList = EventClass::DoList;
 		std::vector<EventClass> keep;
+		std::vector<EventClass> resent;
+		const int myHouse = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
 		int dropped = 0;
 		int droppedOrders = 0;
 		for (int i = 0; i < doList.Count; ++i)
@@ -251,12 +253,19 @@ namespace
 			}
 
 			++dropped;
-			// Only the lockstep's bookkeeping should be left: an order this late means a player went
-			// on sending orders through the lockstep past the point where it held them back.
-			if (!IsLockstepBookkeeping(event) && ++droppedOrders <= 10)
+			// Only the lockstep's bookkeeping should be left: an order this late was sent after BeforeSwitch
+			// stopped holding, with a bigger MaxAhead (worst17: the lockstep went 20 -> 36 frames at frame 980,
+			// the switch at 1031, an order for 1044). Every player drops it from the lockstep; the one who
+			// gave it sends it again through V5, so it runs once, everywhere, a little late.
+			if (IsLockstepBookkeeping(event))
+				continue;
+			const bool mine = (int)event.HouseIndex == myHouse;
+			if (mine)
+				resent.push_back(event);
+			if (++droppedOrders <= 10)
 			{
-				Debug::Log("[V5] WARNING: dropped an order at the switch: type %d from house %d for frame %u\n",
-					(int)event.Type, (int)event.HouseIndex, event.Frame);
+				Debug::Log("[V5] an order past the switch: type %d from house %d for frame %u - %s\n",
+					(int)event.Type, (int)event.HouseIndex, event.Frame, mine ? "sending it again through V5" : "its player sends it again");
 			}
 		}
 		doList.Init();
@@ -276,13 +285,15 @@ namespace
 		for (int i = 0; i < outList.Count; ++i)
 			newer.push_back(outList[i]);
 		outList.Init();
+		for (auto& event : resent)
+			outList.Add(event);
 		for (auto& event : g_heldForSwitch)
 			outList.Add(event);
 		for (auto& event : newer)
 			outList.Add(event);
 
-		Debug::Log("[V5] switched from the lockstep at frame %d: dropped %d of its queued events, %d orders kept for V5\n",
-			frame, dropped, (int)g_heldForSwitch.size());
+		Debug::Log("[V5] switched from the lockstep at frame %d: dropped %d of its queued events, %d orders kept for V5, %d sent again\n",
+			frame, dropped, (int)g_heldForSwitch.size(), (int)resent.size());
 		g_heldForSwitch.clear();
 		g_switched = true;
 	}
