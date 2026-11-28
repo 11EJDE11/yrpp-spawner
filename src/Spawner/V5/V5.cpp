@@ -141,6 +141,7 @@ namespace
 	DWORD g_lastRenderAt = 0;
 	long long g_renderUsSum = 0;
 	int g_renderCount = 0;
+	int g_windowCatchUpSkips = 0; // renders SkipRender dropped in UpdatePerf's window
 	int g_renderMsX10 = 0;
 	int g_logicMsX10 = 0;
 
@@ -1057,6 +1058,7 @@ namespace
 		g_perfWorstRender[0] = g_perfWorstRender[1] = 0;
 		g_renderUsSum = 0;
 		g_renderCount = 0;
+		g_windowCatchUpSkips = 0;
 	}
 
 	void UpdatePerf()
@@ -1105,14 +1107,17 @@ namespace
 				--renderCount;
 			}
 
-			// Render: the drawing actually done, spread over every frame. A PC slow at drawing has the
-			// render skip draw two frames in three (RenderSkip); counting a whole render for each
-			// frame held everyone to the speed it could keep drawing every one (38-40 fps for a PC
-			// whose frames, two in three drawn, cost 16.6 ms - enough for ~56). Logic: Process less
-			// the same share. The two add up to what a frame really costs here.
-			const int renderShareX10 = (int)(renderUs / 100 / (frames - trim));
-			g_renderMsX10 = renderShareX10;
-			g_logicMsX10 = std::max(0, processX10 - renderShareX10);
+			// Render: the drawing actually done, spread over the frames that would be drawn. A PC slow at
+			// drawing has the render skip draw two frames in three (RenderSkip); counting a whole render for
+			// each frame held everyone to the speed it could keep drawing every one (38-40 fps for a PC whose
+			// frames, two in three drawn, cost 16.6 ms - enough for ~56). Renders dropped while far behind
+			// (SkipRender) are no saving: counted as one, a PC reported a frame it could only keep by
+			// staying 8 frames behind, and stayed there (175 ms delay, drawing in bursts).
+			// Logic: Process less the drawing actually done.
+			const int counted = std::max(1, frames - trim);
+			const int drawable = std::max(std::min(counted, std::max(1, renderCount)), counted - g_windowCatchUpSkips);
+			g_renderMsX10 = (int)(renderUs / 100 / drawable);
+			g_logicMsX10 = std::max(0, processX10 - (int)(renderUs / 100 / counted));
 			ResetPerfWindow();
 		}
 	}
@@ -1643,6 +1648,7 @@ bool V5::SkipRender()
 	}
 
 	++g_skippedRenders;
+	++g_windowCatchUpSkips;
 	return true;
 }
 
