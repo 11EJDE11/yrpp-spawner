@@ -2785,6 +2785,19 @@ bool V5Host::MostPlayersSilent(int ms)
 	return active > 0 && silent * 2 > active;
 }
 
+void V5Host::GetFrameCosts(int (&ms)[8])
+{
+	std::fill(std::begin(ms), std::end(ms), -1);
+	std::lock_guard<std::mutex> lock(g_lock);
+	if (!g_running.load())
+		return;
+	for (auto& [house, s] : g_slots)
+	{
+		if (house >= 0 && house < 8 && s.Active() && s.LogicX10 + s.RenderX10 > 0)
+			ms[house] = (s.LogicX10 + s.RenderX10 + 5) / 10;
+	}
+}
+
 bool V5Host::IsDesyncPaused()
 {
 	std::lock_guard<std::mutex> lock(g_lock);

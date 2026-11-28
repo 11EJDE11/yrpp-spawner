@@ -19,6 +19,7 @@
 
 #include <Replay/ReplaySystem.h>
 #include <Misc/Telemetry.h>
+#include "V5Host.h"
 #include "V5.h"
 
 void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
@@ -1062,6 +1063,29 @@ namespace
 		g_windowCatchUpSkips = 0;
 	}
 
+	// MPDEBUG's "Process" (and the [Audit] SUMMARY's proc_ms) is each player's NodeNameType::Time, which the
+	// lockstep's timing exchange fills: host-clocked it stayed -1 all game, or frozen after the switch.
+	// This player's own cost here, and on the host everyone's as they report it.
+	void WriteProcessFigures()
+	{
+		int costs[8];
+		V5Host::GetFrameCosts(costs);
+		const int own = (g_logicMsX10 + g_renderMsX10 + 5) / 10;
+		const int me = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
+		auto& nodes = NodeNameType::Array;
+		for (int i = 0; i < nodes.Count; ++i)
+		{
+			NodeNameType* node = nodes[i];
+			if (!node)
+				continue;
+			const int house = node->HouseIndex;
+			if (house == me && own > 0)
+				node->Time = own;
+			else if (house >= 0 && house < 8 && costs[house] >= 0)
+				node->Time = costs[house];
+		}
+	}
+
 	void UpdatePerf()
 	{
 		auto& ticks = Game::Network::ProcessingTicks;
@@ -1119,6 +1143,7 @@ namespace
 			const int drawable = std::max(std::min(counted, std::max(1, renderCount)), counted - g_windowCatchUpSkips);
 			g_renderMsX10 = (int)(renderUs / 100 / drawable);
 			g_logicMsX10 = std::max(0, processX10 - (int)(renderUs / 100 / counted));
+			WriteProcessFigures();
 
 			ResetPerfWindow();
 		}

@@ -111,6 +111,7 @@ struct ExtGlobalPacketType
 				unsigned short RttMs;
 				unsigned short VarMs;
 			} Entries[8];
+			unsigned short LossPermille[8]; // Entries[i]'s inbound loss since the last report, per mille
 		} Links;
 
 		// Forces the whole struct to the engine's GlobalPacketType size so the

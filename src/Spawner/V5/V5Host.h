@@ -166,6 +166,9 @@ namespace V5Host
 	// got a frame from this sequencer for that long although some are waiting for them.
 	bool MostPlayersSilent(int ms);
 
+	// Each house's reported frame cost (logic + drawing), in ms; -1 for one not playing or not reported.
+	void GetFrameCosts(int (&ms)[8]);
+
 	// Which house plays on each of the game's connections (peer index -> house), from the game thread
 	// once the houses exist. A HELLO is accepted only for the house of the connection it came on.
 	void SetPeerHouses(const int (&houses)[8]);

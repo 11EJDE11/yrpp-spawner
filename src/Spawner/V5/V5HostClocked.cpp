@@ -26,6 +26,7 @@
 #include <Spawner/Spawner.h>
 #include <Spawner/FastRetransmit.h>
 #include <Spawner/PacketBundling.h>
+#include <Spawner/PacketRedundancy.h>
 #include <Spawner/GlobalPacketExt.h>
 #include "V5Relay.h"
 #include <Ext/Event/Body.h>
@@ -633,6 +634,8 @@ namespace
 	// Round trips as reported: g_rtt[a][b] is a's measure of the trip to b, in ms; -1 unknown.
 	int g_rtt[MaxHouses][MaxHouses];
 	int g_rttVar[MaxHouses][MaxHouses];
+	int g_loss[MaxHouses][MaxHouses];     // a's measure of what it loses from b, per mille; -1 unknown
+	int g_lossBase[MaxHouses][2];         // this player's counts at its last report: received, missed
 	bool g_reported[MaxHouses] = {};
 	bool g_switchSent = false;
 	bool g_switchSeen = false;
@@ -682,6 +685,21 @@ namespace
 			entry.VarMs = (uint16_t)std::min(65535.0, stats.RttVar * FrameMs);
 			g_rtt[me][connection->ID] = entry.RttMs;
 			g_rttVar[me][connection->ID] = entry.VarMs;
+
+			// Loss since the last report (every copy of a packet lost), from 20 packets on.
+			int received = 0, missed = 0;
+			if (PacketRedundancy::InboundCounts(connection, received, missed))
+			{
+				auto& base = g_lossBase[connection->ID];
+				const int r = received - base[0], m = missed - base[1];
+				if (r + m >= 20)
+				{
+					g_loss[me][connection->ID] = m * 1000 / (r + m);
+					base[0] = received;
+					base[1] = missed;
+				}
+			}
+			packet.Links.LossPermille[count - 1] = (uint16_t)std::max(0, g_loss[me][connection->ID]);
 		}
 		packet.Links.Count = (char)count;
 		g_reported[me] = count > 0;
@@ -692,6 +710,17 @@ namespace
 	{
 		const int ab = g_rtt[a][b], ba = g_rtt[b][a];
 		return ab < 0 ? ba : ba < 0 ? ab : std::max(ab, ba);
+	}
+
+	// What a patchy link costs on top of its round trip, for choosing the host: every frame goes through
+	// the host, so its links' loss and jitter reach everyone, a client's only itself. Two deviations of the
+	// round trip, and 3 ms for each 1% lost (both copies of a packet): a player at 30 ms with 10% loss
+	// scores like one at 60 ms with none.
+	double Patchiness(int a, int b)
+	{
+		const int var = std::max(g_rttVar[a][b], g_rttVar[b][a]);
+		const int loss = std::max(g_loss[a][b], g_loss[b][a]);
+		return 2.0 * std::max(0, var) + 0.3 * std::max(0, loss);
 	}
 
 	// A player's delay host-clocked: the RTT and this. The RTTs come from the lockstep's acks, which
@@ -740,10 +769,10 @@ namespace
 		const double lockMs = Game::Network::MaxAhead * FrameMs;
 
 		int best = -1;
-		double bestMean = 0, bestMax = 0;
+		double bestMean = 0, bestMax = 0, bestScore = 0, bestScoreMax = 0, bestPatchy = 0;
 		for (int h : houses)
 		{
-			double sum = 0, worst = 0, nearest = -1;
+			double sum = 0, worst = 0, nearest = -1, patchy = 0, scoreWorst = 0;
 			bool known = true;
 			for (int i : houses)
 			{
@@ -759,6 +788,9 @@ namespace
 				sum += d;
 				worst = std::max(worst, d);
 				nearest = nearest < 0 ? rtt : std::min(nearest, (double)rtt);
+				const double p = Patchiness(i, h);
+				patchy += p;
+				scoreWorst = std::max(scoreWorst, d + p);
 			}
 			if (!known)
 				continue;
@@ -768,11 +800,18 @@ namespace
 			sum += own;
 			worst = std::max(worst, own);
 			const double mean = sum / houses.size();
-			if (best < 0 || mean < bestMean - 1 || (mean <= bestMean + 1 && worst < bestMax))
+			// Chosen by the score (delay and patchiness); the switch is decided on the delay alone, as the
+			// lockstep suffers loss too (12% lost: lockstep 451-491 ms, host-clocked 146-161).
+			const double score = (sum + patchy) / houses.size();
+			scoreWorst = std::max(scoreWorst, own);
+			if (best < 0 || score < bestScore - 1 || (score <= bestScore + 1 && scoreWorst < bestScoreMax))
 			{
 				best = h;
 				bestMean = mean;
 				bestMax = worst;
+				bestScore = score;
+				bestScoreMax = scoreWorst;
+				bestPatchy = patchy / houses.size();
 			}
 		}
 
@@ -786,8 +825,18 @@ namespace
 		const bool lessWaiting = g_slowWindows >= 2 && bestMax <= lockMs + 50;
 
 		Debug::Log("[V5] frame %d: lockstep %0.f ms delay, running %.0f%% slow; host-clocked with house %d: mean %.0f ms, "
-			"worst %.0f ms -> %s\n", frame, lockMs, slow * 100, best, bestMean, bestMax,
+			"worst %.0f ms (patchiness +%.0f) -> %s\n", frame, lockMs, slow * 100, best, bestMean, bestMax, bestPatchy,
 			lessDelay ? "switch (less delay)" : lessWaiting ? "switch (less waiting)" : "stay");
+		for (int h : houses)
+		{
+			char row[160] = "";
+			int len = 0;
+			for (int i : houses)
+				if (i != h && len < (int)sizeof(row) - 24)
+					len += sprintf_s(row + len, sizeof(row) - len, " %d:%d/%d/%d", i, Rtt(i, h),
+						std::max(g_rttVar[i][h], g_rttVar[h][i]), std::max(g_loss[i][h], g_loss[h][i]));
+			Debug::Log("[V5]   house %d links (house:rtt/var ms/loss per mille):%s\n", h, row);
+		}
 
 		if (!lessDelay && !lessWaiting)
 			return;
@@ -824,6 +873,8 @@ void V5HostClocked::ConfigureAuto()
 
 	std::memset(g_rtt, -1, sizeof(g_rtt));
 	std::memset(g_rttVar, -1, sizeof(g_rttVar));
+	std::memset(g_loss, -1, sizeof(g_loss));
+	std::memset(g_lossBase, 0, sizeof(g_lossBase));
 	Debug::Log("[V5] automatic host-clocking: %d players start in the lockstep\n", Players);
 }
 
@@ -860,6 +911,7 @@ bool V5HostClocked::HandleGlobalPacket(const ExtGlobalPacketType* packet)
 		{
 			g_rtt[from][to] = links.Entries[i].RttMs;
 			g_rttVar[from][to] = links.Entries[i].VarMs;
+			g_loss[from][to] = links.LossPermille[i];
 		}
 	}
 	g_reported[from] = links.Count > 0;
