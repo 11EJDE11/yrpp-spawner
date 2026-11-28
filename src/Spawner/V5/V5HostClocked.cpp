@@ -55,8 +55,9 @@ bool V5HostClocked::IsHost = false;
 int V5HostClocked::HostPeer = -1;
 int V5HostClocked::Players = 0;
 int V5HostClocked::HostDelayMs = -1;
-bool V5HostClocked::EqualDelay = false;
-int V5HostClocked::AutoGainPercent = 25;
+bool V5HostClocked::EqualDelay = true;
+int V5HostClocked::EqualDelayPercent = 50;
+int V5HostClocked::AutoGainPercent = 15;
 bool V5HostClocked::PauseWhenUnheard = true;
 volatile int V5HostClocked::EngineSocket = -1;
 unsigned int V5HostClocked::Diverted = 0;
@@ -147,6 +148,7 @@ namespace
 		host.ExpectedPlayers = V5HostClocked::Players;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
 		host.EqualDelay = V5HostClocked::EqualDelay;
+		host.EqualDelayPercent = V5HostClocked::EqualDelayPercent;
 		host.PauseWhenUnheard = V5HostClocked::PauseWhenUnheard;
 		if (V5::SmoothSwitch)
 			host.LocalFrame = [] { return (int)Unsorted::CurrentFrame; };
@@ -800,10 +802,11 @@ namespace
 			sum += own;
 			worst = std::max(worst, own);
 			const double mean = sum / houses.size();
-			// With EqualDelay everyone waits as long as the farthest player (V5Host HoldMs), so the worst
-			// link is everyone's delay: by the mean, five16 picked AU (mean 146, worst 293; all measured
-			// 277-279 ms) over USW (mean 150, worst 176).
-			const double delay = V5HostClocked::EqualDelay ? worst : mean;
+			// With EqualDelay everyone waits EqualDelayPercent of the way to the farthest player (V5Host
+			// HoldMs), so at 100 the worst link is everyone's delay: by the mean, five16 picked AU (mean 146,
+			// worst 293; all measured 277-279 ms) over USW (mean 150, worst 176).
+			const double share = std::clamp(V5HostClocked::EqualDelayPercent, 0, 100) / 100.0;
+			const double delay = V5HostClocked::EqualDelay ? mean + (worst - mean) * share : mean;
 			// Chosen by the score (delay and patchiness); the switch is decided on the delay alone, as the
 			// lockstep suffers loss too (12% lost: lockstep 451-491 ms, host-clocked 146-161).
 			const double score = delay + patchy / houses.size();

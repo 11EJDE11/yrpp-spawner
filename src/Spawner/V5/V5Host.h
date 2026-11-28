@@ -54,6 +54,7 @@ namespace V5Host
 		int ExpectedPlayers = 0;  // the host and every peer
 		int HostDelayMs = -1;     // the host's own commands are held this long; -1 = the best other player's RTT
 		bool EqualDelay = false;  // every player's commands are held so all wait as long as the farthest player's
+		int EqualDelayPercent = 100; // ... or this share of the way from their own round trip to it
 		// The clock stops while most of the other players aren't getting the frames: the host's own
 		// connection has failed, and it would otherwise play on alone while they wait.
 		bool PauseWhenUnheard = true;

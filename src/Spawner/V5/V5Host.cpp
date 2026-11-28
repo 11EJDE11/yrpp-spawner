@@ -459,8 +459,9 @@ namespace
 
 	// How long a player's commands wait before they are given a frame. Normally only the host's,
 	// as long as the best other player's round trip (its orders would otherwise always arrive first).
-	// With EqualDelay, everyone waits as long as the farthest player: the player's own round trip
-	// plus the hold is the farthest round trip for all.
+	// With EqualDelay, everyone waits EqualDelayPercent of the way from their own round trip to the
+	// farthest player's: 100 = all as long as the farthest, 50 = halfway (the user, 2026-11-29: four
+	// players at ~75 ms shouldn't all play at one far player's ~350; vpn19).
 	int HoldMs(const Slot& slot)
 	{
 		const bool local = slot.Peer == V5Host::LocalPeer;
@@ -473,7 +474,9 @@ namespace
 				farthest = s.RttMs;
 		}
 		const int own = local ? 0 : std::max(0, slot.RttMs);
-		return std::clamp(std::min(farthest, 500) - own, 0, 500);
+		const int gap = std::clamp(std::min(farthest, 500) - own, 0, 500);
+		const int hold = gap * std::clamp(g_config.EqualDelayPercent, 0, 100) / 100;
+		return local ? std::max(hold, HostDelayMs()) : hold;
 	}
 
 	// ---------------------------------------------------------------- send
