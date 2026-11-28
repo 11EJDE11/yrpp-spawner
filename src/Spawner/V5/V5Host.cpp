@@ -23,6 +23,7 @@
 #include "V5Host.h"
 
 #include <algorithm>
+#include <climits>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -170,6 +171,9 @@ namespace
 		int RenderX10 = 0;
 		uint8_t UpFlags = 0;
 		Clock::time_point FarBehindSince {}; // AdaptRate's catch-up: far behind since then
+		int BehindMin = INT_MAX;             // least "behind" reported since LagCheckedAt
+		Clock::time_point LagCheckedAt {};
+		double LagMargin = 0;                // added to CostMargin while it never catches up
 		int CatchUpReports = 0;
 		int StallReports = 0;
 		long long CommandsAssigned = 0;
@@ -911,6 +915,7 @@ namespace
 		}
 		slot.ExecFrame = execFrame;
 		slot.Behind = behind;
+		slot.BehindMin = std::min(slot.BehindMin, (int)behind);
 		slot.LogicX10 = logicX10;
 		slot.RenderX10 = renderX10;
 		slot.UpFlags = flags;
@@ -1266,7 +1271,7 @@ namespace
 			if (!s.Active() || s.DisconnectNotified || s.LogicX10 + s.RenderX10 <= 0)
 				continue;
 			const double cost = (s.LogicX10 + s.RenderX10) / 10.0;
-			const double fps = 1000.0 / (cost * CostMargin);
+			const double fps = 1000.0 / (cost * (CostMargin + s.LagMargin));
 			if (best == 0 || fps < best)
 			{
 				best = fps;
@@ -1280,7 +1285,7 @@ namespace
 	double SlotFps(const Slot& s)
 	{
 		const double cost = (s.LogicX10 + s.RenderX10) / 10.0;
-		return cost > 0 ? 1000.0 / (cost * CostMargin) : 0;
+		return cost > 0 ? 1000.0 / (cost * (CostMargin + s.LagMargin)) : 0;
 	}
 
 	// Behind, with a computer fast enough to clear it by itself at this speed (it skips drawing to
@@ -1314,6 +1319,38 @@ namespace
 		const double fps = g_currentFps;
 		Slot* struggling = nullptr;
 		bool allCaughtUp = true;
+
+		// A player that never once catches up in 4 s, with a computer only just fast enough: its frames
+		// cost more than it reports (a PC drawing slowly sat 1-3 frames behind all game, its orders
+		// 81-88 ms late against the others' 15). Its margin grows 1% at a time (to 8%) until it does;
+		// it falls back 0.25% each 4 s it's caught up. A network gap leaves a fast computer behind:
+		// not counted.
+		for (auto& [house, s] : g_slots)
+		{
+			if (!s.Active() || s.DisconnectNotified)
+				continue;
+			if (s.LagCheckedAt == Clock::time_point {})
+			{
+				s.LagCheckedAt = now;
+				s.BehindMin = INT_MAX;
+				continue;
+			}
+			if (now - s.LagCheckedAt < std::chrono::seconds(4))
+				continue;
+			const double own = SlotFps(s);
+			if (s.BehindMin != INT_MAX && s.BehindMin >= 1 && own > 0 && own <= fps * 1.1 && s.LagMargin < 0.08)
+			{
+				s.LagMargin = std::min(0.08, s.LagMargin + 0.01);
+				LogF("LAG %s never caught up in 4 s (at least %d behind): margin +%.0f%%", s.Name.c_str(), s.BehindMin,
+					s.LagMargin * 100);
+			}
+			else if (s.BehindMin == 0 && s.LagMargin > 0)
+			{
+				s.LagMargin = std::max(0.0, s.LagMargin - 0.0025);
+			}
+			s.BehindMin = INT_MAX;
+			s.LagCheckedAt = now;
+		}
 
 		for (auto& [house, s] : g_slots)
 		{
