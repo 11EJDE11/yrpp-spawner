@@ -698,7 +698,8 @@ namespace
 		{
 			const int house = ipx.Connection[i] ? ipx.Connection[i]->ID : -1;
 			// Two killed at once: waiting for the other one's answer took the gather's three rounds.
-			if (Valid_House(house) && house != target && Silent_Ms(house) < LongSilentMs)
+			// One whose game crashed won't answer either (soak13: two crashed together froze the rest 15 s).
+			if (Valid_House(house) && house != target && Silent_Ms(house) < LongSilentMs && !Crashed[house])
 				Decision.Expected[house] = true;
 		}
 
@@ -1072,6 +1073,15 @@ bool KickAgreement::Handle_Global_Packet(const ExtGlobalPacketType* packet, cons
 	{
 		Crashed[kick.TargetID] = true;
 		Debug::Log("[KickAgreement] House %d's game crashed or left (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
+
+		// The master asking everyone how far they got stops waiting for it.
+		if (Decision.Active && Decision.Gathering && Decision.Master == Me()
+			&& Decision.Expected[kick.TargetID] && !Decision.HaveState[kick.TargetID])
+		{
+			Decision.Expected[kick.TargetID] = false;
+			Debug::Log("[KickAgreement] Decision %d: not waiting for house %d to say how far it got.\n", Decision.ID, kick.TargetID);
+			Check_Gather();
+		}
 	}
 
 	if (!Applicable())
