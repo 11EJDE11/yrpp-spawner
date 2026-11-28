@@ -661,11 +661,29 @@ namespace
 	// players ping each other (EXT_NET_V5_PING) and report those, into a matrix of their own.
 	constexpr DWORD PingEveryMs = 1000;
 	constexpr int PingLossWindow = 20;    // pings counted for loss, all sent at least 2 s before a report
+	// The median of the last PingWindow round trips and their median deviation: a short spike leaves
+	// both alone (move27: averages carried a 10 s +300 ms spike into 3 reports in a row, and a move).
+	constexpr int PingWindow = 15;
 	struct PingStats
 	{
-		double Srtt = -1, Var = 0;
+		int Rtts[PingWindow] = {};
 		int Samples = 0;
 		uint64_t Answered = 0;            // bit seq % 64: that ping was answered
+
+		void Add(int rtt) { Rtts[Samples++ % PingWindow] = rtt; }
+
+		void Get(int& rtt, int& var) const
+		{
+			const int n = std::min(Samples, PingWindow);
+			int v[PingWindow];
+			std::copy(Rtts, Rtts + n, v);
+			std::nth_element(v, v + n / 2, v + n);
+			rtt = v[n / 2];
+			for (int i = 0; i < n; ++i)
+				v[i] = std::abs(Rtts[i] - rtt);
+			std::nth_element(v, v + n / 2, v + n);
+			var = v[n / 2];
+		}
 	};
 	PingStats g_ping[MaxHouses];
 	uint32_t g_pingSeq = 0;
@@ -676,7 +694,7 @@ namespace
 	bool g_pReported[MaxHouses] = {};
 	DWORD g_switchSeenMs = 0;
 	int g_moveHouse = -1, g_moveStreak = 0, g_moves = 0;
-	constexpr int MoveAfterReports = 3;   // the same better host in this many reports in a row (~15 s)
+	constexpr int MoveAfterReports = 5;   // the same better host in this many reports in a row (~25 s)
 	constexpr int MaxMoves = 3;           // moves of the sequencer away from one machine
 	bool g_reported[MaxHouses] = {};
 	bool g_switchSent = false;
@@ -1012,18 +1030,7 @@ namespace
 			return;
 		auto& p = g_ping[(int)ping.FromID];
 		p.Answered |= 1ull << (ping.Seq % 64);
-		const double rtt = (double)(timeGetTime() - ping.SentMs);
-		if (p.Srtt < 0)
-		{
-			p.Srtt = rtt;
-			p.Var = rtt / 4;
-		}
-		else
-		{
-			p.Var = 0.75 * p.Var + 0.25 * std::abs(rtt - p.Srtt);
-			p.Srtt = 0.875 * p.Srtt + 0.125 * rtt;
-		}
-		++p.Samples;
+		p.Add((int)std::min<DWORD>(timeGetTime() - ping.SentMs, 65535));
 	}
 
 	// This player's pings to the others, as a LINKS report.
@@ -1060,10 +1067,12 @@ namespace
 				loss = missing * 1000 / PingLossWindow / 2;
 			}
 
+			int rtt = 0, var = 0;
+			p.Get(rtt, var);
 			auto& entry = packet.Links.Entries[count++];
 			entry.HouseID = (char)h;
-			entry.RttMs = (uint16_t)std::clamp(p.Srtt, 0.0, 65535.0);
-			entry.VarMs = (uint16_t)std::clamp(p.Var, 0.0, 65535.0);
+			entry.RttMs = (uint16_t)rtt;
+			entry.VarMs = (uint16_t)var;
 			packet.Links.LossPermille[count - 1] = (uint16_t)loss;
 			g_pRtt[me][h] = entry.RttMs;
 			g_pVar[me][h] = entry.VarMs;
