@@ -167,6 +167,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 			V5EqualDelay   = pINI->ReadBool(pV5Section, "EqualDelay", V5EqualDelay);
 			V5EqualDelayPercent = pINI->ReadInteger(pV5Section, "EqualDelayPercent", V5EqualDelayPercent);
 			V5SmoothSwitch = pINI->ReadBool(pV5Section, "SmoothSwitch", V5SmoothSwitch);
+			V5TrimBacklog = pINI->ReadBool(pV5Section, "TrimBacklog", V5TrimBacklog);
 			V5AutoGainPercent = pINI->ReadInteger(pV5Section, "AutoGainPercent", V5AutoGainPercent);
 			V5PauseWhenUnheard = pINI->ReadBool(pV5Section, "PauseWhenUnheard", V5PauseWhenUnheard);
 			V5MoveHost     = pINI->ReadBool(pV5Section, "MoveHost", V5MoveHost);

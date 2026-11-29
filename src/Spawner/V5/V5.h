@@ -67,6 +67,9 @@ public:
 	// last lockstep frames by its one-way trip to the host, so it gets there as the first host-clocked
 	// frame does. Without it everyone waits at the switch frame for the slowest round trip.
 	static bool SmoothSwitch;
+	// A player a few frames behind for a while draws at most every 33 ms until it has caught up:
+	// drawing every frame, a PC slow at drawing never gains on the host's clock.
+	static bool TrimBacklog;
 
 	// V5, not the engine's lockstep, is running this frame.
 	static bool Running();

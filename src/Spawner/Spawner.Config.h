@@ -200,6 +200,7 @@ public:
 	wchar_t V5Host[20];   // the host's player name
 	bool V5EqualDelay;       // every player's orders are held towards the farthest player's round trip
 	int  V5EqualDelayPercent; // how far: 100 = all as long as the farthest, 50 = halfway from their own
+	bool V5TrimBacklog;      // a player a few frames behind draws less until caught up
 	bool V5SmoothSwitch;     // switching from the lockstep: start early and ease each player into it
 	int  V5AutoGainPercent;  // Auto switches when host-clocked gains at least 20 ms and this much of the lockstep's delay
 	bool V5PauseWhenUnheard; // the host's clock stops while most players aren't getting its frames
@@ -346,6 +347,7 @@ public:
 		, V5EqualDelay { true }
 		, V5EqualDelayPercent { 50 }
 		, V5SmoothSwitch { false }
+		, V5TrimBacklog { true }
 		, V5AutoGainPercent { 15 }
 		, V5PauseWhenUnheard { true }
 		, V5MoveHost { true }

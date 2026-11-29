@@ -496,6 +496,7 @@ void Spawner::InitNetwork()
 		V5HostClocked::EqualDelay = pSpawnerConfig->V5EqualDelay;
 		V5HostClocked::EqualDelayPercent = std::clamp(pSpawnerConfig->V5EqualDelayPercent, 0, 100);
 		V5::SmoothSwitch = pSpawnerConfig->V5SmoothSwitch;
+		V5::TrimBacklog = pSpawnerConfig->V5TrimBacklog;
 		V5HostClocked::AutoGainPercent = std::clamp(pSpawnerConfig->V5AutoGainPercent, 0, 100);
 		V5HostClocked::PauseWhenUnheard = pSpawnerConfig->V5PauseWhenUnheard;
 		V5HostClocked::MoveHost = pSpawnerConfig->V5MoveHost;

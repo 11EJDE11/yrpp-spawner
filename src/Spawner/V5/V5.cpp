@@ -71,6 +71,7 @@ unsigned long long V5::Token = 0;
 int V5::BufferFrames = 1;
 int V5::StartFrame = 0;
 bool V5::SmoothSwitch = false;
+bool V5::TrimBacklog = true;
 bool V5::HasRun = false;
 
 namespace
@@ -137,6 +138,9 @@ namespace
 	int g_behind = 0;
 	bool g_catchingUp = false;
 	int g_behindRun = 0; // frames in a row with a closed frame already waiting
+	int g_lagRun = 0;    // frames in a row 2+ behind
+	bool g_trimming = false; // TrimBacklog: drawing less until caught up
+	int g_trims = 0;
 	int g_catchUpFrames = 0;
 	int g_skippedRenders = 0;
 	int g_renderCounter = 0;
@@ -1221,6 +1225,8 @@ namespace
 		g_behind = 0;
 		g_behindRun = 0;
 		g_catchingUp = false;
+		g_lagRun = 0;
+		g_trimming = false;
 		g_startRefused.clear();
 		g_endReason.clear();
 		g_heldForSwitch.clear();
@@ -1657,6 +1663,20 @@ void V5::QueueAI()
 
 	g_behindRun = g_behind > 0 ? g_behindRun + 1 : 0;
 
+	// soak35: a PC slow at drawing sat 5-8 frames behind (its orders 116-173 ms late) for 10-40 s after
+	// the switch, until the clock had come down to it: at the host's rate, drawing every frame, it never
+	// gains. A second 3+ behind, it draws less until it is 1 behind.
+	g_lagRun = g_behind >= 2 ? g_lagRun + 1 : 0;
+	if (g_trimming && g_behind <= 1)
+		g_trimming = false;
+	else if (!g_trimming && TrimBacklog && g_behind >= 3 && g_lagRun >= 60)
+	{
+		g_trimming = true;
+		if (++g_trims <= 20 || g_trims % 50 == 0)
+			Debug::Log("[V5] %d frames behind for a second at frame %d: drawing less until caught up (%d times)\n",
+				g_behind, frame, g_trims);
+	}
+
 	const bool wasCatchingUp = g_catchingUp;
 	g_catchingUp = g_behind > BufferFrames + 2;
 	if (g_catchingUp)
@@ -1727,12 +1747,13 @@ bool V5::SkipFrameWait()
 
 bool V5::SkipRender()
 {
-	if (!Active || !g_catchingUp || g_behind <= 8)
+	const bool farBehind = g_catchingUp && g_behind > 8;
+	if (!Active || (!farBehind && !g_trimming))
 		return false;
 
-	// Far behind: draw only occasionally so the screen still moves.
+	// Far behind: draw only occasionally so the screen still moves. A few behind: at ~30 fps.
 	const DWORD now = timeGetTime();
-	if (now - g_lastRenderAt >= 100)
+	if (now - g_lastRenderAt >= (farBehind ? 100u : 33u))
 	{
 		g_lastRenderAt = now;
 		return false;
