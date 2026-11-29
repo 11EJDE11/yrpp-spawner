@@ -109,5 +109,9 @@ public:
 	// SmoothSwitch: the frame wait, done here and longer, in the last frames before the switch.
 	static bool StretchFrameWait();
 	static bool SkipRender();
+	// This player's frame cost (ms) as last reported to the sequencer, 0 before the first report.
+	static int OwnFrameCostMs();
+	// MPDEBUG's Process for a house (NodeNameType::Time).
+	static void SetProcessFigure(int house, int ms);
 	static void NoteRenderCost(int microseconds);
 };

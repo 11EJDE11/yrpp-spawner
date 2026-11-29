@@ -123,6 +123,7 @@ struct ExtGlobalPacketType
 			char Echo;
 			unsigned int Seq;    // the pinging house's count of pings
 			unsigned int SentMs; // its timeGetTime when it sent the ping
+			short ProcessMs;     // Echo 0: the pinging player's frame cost (MPDEBUG's Process), 0 = not known yet
 		} Ping;
 
 		// Forces the whole struct to the engine's GlobalPacketType size so the

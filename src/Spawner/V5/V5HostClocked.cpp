@@ -95,6 +95,7 @@ namespace
 	bool g_movingAway = false;
 	DWORD g_moveStartMs = 0;
 	DWORD g_lastMoveMs = 0;   // when the sequencer last came here or left (no move within a minute of it)
+	double g_hostBest = -1;   // this machine's best score as the host since the sequencer came here
 
 	// A V5 datagram to a peer, through the game's connection to it, as NetHack::SendTo sends the
 	// engine's - but on its own, with no bundling. Tunnel::SendTo builds everything on the stack,
@@ -621,6 +622,7 @@ void V5HostClocked::OnNewHost(int house, uint32_t term)
 	if (house == MyHouse())
 	{
 		g_lastMoveMs = GetTickCount();
+		g_hostBest = -1;
 		if (!IsHost)
 		{
 			Debug::Log("[V5] this player is the host now\n");
@@ -714,6 +716,13 @@ namespace
 	DWORD g_switchSeenMs = 0;
 	int g_moveHouse = -1, g_moveStreak = 0, g_moves = 0;
 	constexpr int MoveAfterReports = 5;   // the same better host in this many reports in a row (~25 s)
+	// The host's own line has got worse since the sequencer came here (not just someone better placed):
+	// sooner, and sooner after a move (play41: a host whose line went +250 ms 25 s after it took over
+	// held everyone at 420 ms for the rest of that minute).
+	// ~20 s. Each player's report carries a median up to 5 s old, so a 10 s spike shows in 3 reports
+	// in a row (real43: 3 moved the host for one).
+	constexpr int MoveAfterReportsWorse = 4;
+	constexpr DWORD MoveGapMs = 60000, MoveGapWorseMs = 20000;
 	constexpr int MaxMoves = 3;           // moves of the sequencer away from one machine
 	bool g_reported[MaxHouses] = {};
 	bool g_switchSent = false;
@@ -1022,6 +1031,9 @@ namespace
 		packet.Ping.Echo = 0;
 		packet.Ping.Seq = seq;
 		packet.Ping.SentMs = now;
+		// Everyone's MPDEBUG Process: only the host hears the others' costs otherwise (play39: T-server's
+		// slow minute showed on the host's screen, not the user's).
+		packet.Ping.ProcessMs = (short)std::clamp(V5::OwnFrameCostMs(), 0, 999);
 		BroadcastGlobal(packet);
 	}
 
@@ -1034,6 +1046,8 @@ namespace
 
 		if (!ping.Echo)
 		{
+			V5::SetProcessFigure(ping.FromID, ping.ProcessMs);
+
 			// Straight back to the one that sent it; the engine sends it with its next service.
 			if (!address)
 				return;
@@ -1114,6 +1128,10 @@ namespace
 		const HostScore here = ScoreHost(me, houses, true);
 		if (!here.Known)
 			return;
+		if (g_hostBest < 0 || here.Score < g_hostBest)
+			g_hostBest = here.Score;
+		const bool worse = here.Score - g_hostBest >= std::max(30.0, 0.25 * g_hostBest);
+		const int after = worse ? MoveAfterReportsWorse : MoveAfterReports;
 
 		int best = -1;
 		HostScore top;
@@ -1133,9 +1151,9 @@ namespace
 		g_moveStreak = better ? (best == g_moveHouse ? g_moveStreak + 1 : 1) : 0;
 		g_moveHouse = better ? best : -1;
 
-		Debug::Log("[V5] frame %d: sequencing here: delay %.0f ms (score %.0f); best house %d: delay %.0f (score %.0f) -> %s\n",
-			(int)Unsorted::CurrentFrame, here.Delay, here.Score, best, top.Delay, top.Score,
-			!better ? "stay" : g_moveStreak < MoveAfterReports ? "better" : "move");
+		Debug::Log("[V5] frame %d: sequencing here: delay %.0f ms (score %.0f%s); best house %d: delay %.0f (score %.0f) -> %s\n",
+			(int)Unsorted::CurrentFrame, here.Delay, here.Score, worse ? ", worse than here at best" : "", best, top.Delay, top.Score,
+			!better ? "stay" : g_moveStreak < after ? "better" : "move");
 		if (better)
 		{
 			for (int h : houses)
@@ -1150,7 +1168,7 @@ namespace
 			}
 		}
 
-		if (g_moveStreak < MoveAfterReports || g_moves >= MaxMoves || (g_lastMoveMs && now - g_lastMoveMs < 60000))
+		if (g_moveStreak < after || g_moves >= MaxMoves || (g_lastMoveMs && now - g_lastMoveMs < (worse ? MoveGapWorseMs : MoveGapMs)))
 			return;
 
 		const int to = V5Host::BeginMove(best);
@@ -1218,6 +1236,7 @@ void V5HostClocked::ConfigureAuto()
 	g_moves = 0;
 	g_movingAway = false;
 	g_lastMoveMs = 0;
+	g_hostBest = -1;
 	Debug::Log("[V5] automatic host-clocking: %d players start in the lockstep\n", Players);
 }
 

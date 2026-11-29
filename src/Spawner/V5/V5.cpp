@@ -1139,6 +1139,16 @@ namespace
 		}
 	}
 
+	void SetNodeTime(int house, int ms)
+	{
+		auto& nodes = NodeNameType::Array;
+		for (int i = 0; i < nodes.Count; ++i)
+		{
+			if (nodes[i] && nodes[i]->HouseIndex == house)
+				nodes[i]->Time = ms;
+		}
+	}
+
 	void UpdatePerf()
 	{
 		auto& ticks = Game::Network::ProcessingTicks;
@@ -1743,6 +1753,17 @@ bool V5::SkipFrameWait()
 	const bool skip = Active && g_barrierDone
 		&& (g_behind > BufferFrames + 1 || (g_behind > 0 && g_behindRun >= BehindRunFrames));
 	return skip;
+}
+
+int V5::OwnFrameCostMs()
+{
+	return (g_logicMsX10 + g_renderMsX10 + 5) / 10;
+}
+
+void V5::SetProcessFigure(int house, int ms)
+{
+	if (house >= 0 && house < 8 && ms > 0)
+		SetNodeTime(house, ms);
 }
 
 bool V5::SkipRender()
