@@ -308,11 +308,14 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		do { QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 1000 < (long long)ms * f.QuadPart);
 	}
 
-	if (Config.Interval <= 0 || frame == LastFrame || !SessionClass::IsMultiplayer() || ReplaySystem::IsPlaybackActive()
-		|| !pPlayer || pPlayer->Defeated || HouseClass::IsCurrentPlayerObserver())
+	if (frame == LastFrame || !SessionClass::IsMultiplayer() || ReplaySystem::IsPlaybackActive() || !pPlayer)
 		return 0;
 
-	if (LastFrame < 0)
+	// No orders from a spectator, a defeated player or with Interval 0, but the crash, the leave and the
+	// end exit still happen (spec44: a spectator never left, so the game never ended).
+	const bool noOrders = Config.Interval <= 0 || pPlayer->Defeated || HouseClass::IsCurrentPlayerObserver();
+
+	if (LastFrame < 0 && !noOrders)
 	{
 		Generator.seed(static_cast<unsigned int>(Config.Seed) * 7919u + static_cast<unsigned int>(pPlayer->ArrayIndex));
 		Debug::Log("[NetStress] Orders every %d frames, %d units each, from frame %d.\n", Config.Interval, Config.Orders, frame);
@@ -341,6 +344,9 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 
 		return 0;
 	}
+
+	if (noOrders)
+		return 0;
 
 	if (frame == Config.DesyncFrame && pPlayer->ArrayIndex == Config.DesyncHouse && (!DesyncDone || Config.DesyncRepeat))
 	{
