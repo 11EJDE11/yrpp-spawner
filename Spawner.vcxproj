@@ -57,6 +57,8 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.SelectionInfo.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.Visibility.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Observers.Zoom.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\GameView.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\QuickExit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Radar.CameraDrag.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\SavedGamesInSubdir.cpp" />
@@ -161,6 +163,8 @@
     <ClInclude Include="$(ThisDir)\src\UI\DesyncDialog.h" />
     <ClInclude Include="$(ThisDir)\src\UI\DesyncDialog.Resource.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Bugfixes.Desyncs.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\GameView.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\Observers.Zoom.h" />
     <!-- Perf -->
     <ClInclude Include="$(ThisDir)\src\Perf\Perf.h" />
     <!-- Replay -->

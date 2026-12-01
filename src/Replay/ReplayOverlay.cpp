@@ -22,6 +22,7 @@
 #include "ReplaySeek.h"
 #include "ReplaySystem.h"
 
+#include <Misc/Observers.Zoom.h>
 #include <Drawing.h>
 #include <Surface.h>
 #include <Unsorted.h>
@@ -98,7 +99,7 @@ namespace ReplaySystem
 
 				// Sit inside the tactical view rather than the whole screen, so the sidebar never
 				// covers an end of the bar.
-				const RectangleStruct& view = DSurface::ViewBounds;
+				const RectangleStruct& view = ObserverZoom::ScreenViewBounds();
 				if (view.Width <= 0 || view.Height <= 0)
 					return layout;
 
@@ -481,7 +482,7 @@ namespace ReplaySystem
 				const int minX = layout.Panel.X;
 				const int maxX = layout.Panel.X + layout.Panel.Width - TooltipWidth;
 				const int tooltipX = std::clamp(Interaction.HoveredTrackX - TooltipWidth / 2, minX, maxX);
-				const int tooltipY = std::max(DSurface::ViewBounds.Y,
+				const int tooltipY = std::max(ObserverZoom::ScreenViewBounds().Y,
 					layout.Panel.Y - TooltipHeight - 5);
 				const RectangleStruct tooltip = { tooltipX, tooltipY, TooltipWidth, TooltipHeight };
 
