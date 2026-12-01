@@ -30,6 +30,8 @@
 #include "ReplaySystem.Internal.h"
 
 #include <Spawner/Spawner.h>
+#include <Misc/ShroudTracker.h>
+#include <Misc/ShroudView.h>
 #include <Utilities/Debug.h>
 #include <Ext/Event/Body.h>
 
@@ -188,6 +190,27 @@ namespace ReplaySystem
 			}
 
 			return nodeIndex;
+		}
+
+		// The spawn.ini slot whose house this is, for ReplayViewPlayer; 0 is the recording player's.
+		int PlayerSlotOfHouse(const HouseClass* pHouse)
+		{
+			const auto* pConfig = GetConfig();
+			if (!pConfig || !pHouse)
+				return -1;
+
+			auto& nodes = NodeNameType::Array;
+			for (int slot = 0; slot < static_cast<int>(std::size(pConfig->Players)); ++slot)
+			{
+				if (!pConfig->Players[slot].IsHuman)
+					continue;
+
+				const int nodeIndex = NodeIndexForPlayerSlot(slot);
+				if (nodeIndex >= 0 && nodeIndex < nodes.Count && nodes.GetItem(nodeIndex)->HouseIndex == pHouse->ArrayIndex)
+					return slot;
+			}
+
+			return -1;
 		}
 
 		void ApplyViewPlayerToCurrentPlayer()
@@ -1563,6 +1586,97 @@ bool ReplaySystem::SwitchToSpectatorView()
 		strip.NeedsRedraw = true;
 
 	Debug::Log("[Replay] Switched to watching from an observer seat on frame %d.\n",
+		static_cast<int>(Unsorted::CurrentFrame));
+	return true;
+}
+
+bool ReplaySystem::IsSpectatorView()
+{
+	return ReplayState.Playback && ReplayState.SpectatorView;
+}
+
+bool ReplaySystem::SwitchSeat(HouseClass* pHouse)
+{
+	if (!ReplayState.Playback || !pHouse)
+		return false;
+
+	if (Seek::IsSeeking())
+	{
+		Controls::PrintControlMessage(L"Wait for the seek to finish before changing whose view is shown.");
+		return false;
+	}
+
+	// The same houses a launch can watch from: a human player's. An AI house given the seat would be
+	// treated as human by its own AI.
+	const int slot = PlayerSlotOfHouse(pHouse);
+	if (slot < 0 || !pHouse->IsHumanPlayer || pHouse->Type->MultiplayPassive || pHouse->IsInitiallyObserver())
+		return false;
+
+	auto* const pConfig = Spawner::GetConfig();
+	HouseClass* const pOld = HouseClass::CurrentPlayer;
+	if (pOld == pHouse && !ReplayState.SpectatorView)
+		return true;
+
+	// Out of the spectator seat, which is only the observer pointer and the settings that read it.
+	if (ReplayState.SpectatorView || (pOld && pOld->IsObserver()))
+	{
+		HouseClass::Observer = nullptr;
+		Game::ObserverMode = false;
+		ReplayState.SpectatorView = false;
+		pConfig->ReplaySpectator = false;
+	}
+
+	// Moved as a launch moves it (ApplyViewPlayerToCurrentPlayer), and noted for keyframe loads, which
+	// put the seat back from the settings.
+	if (pOld != pHouse)
+	{
+		if (pOld)
+			pOld->IsInPlayerControl = false;
+
+		HouseClass::CurrentPlayer = pHouse;
+		pHouse->IsInPlayerControl = true;
+	}
+
+	pConfig->ReplayViewPlayer = slot;
+
+	// The recorded camera and selection are the recording player's own.
+	const bool recordingPlayer = slot == 0;
+	ReplayState.LockViewport = recordingPlayer && !pConfig->ReplayFreeCamera;
+	ReplayState.SelectUnits = recordingPlayer && pConfig->ReplayShowSelections;
+	if (!ReplayState.SelectUnits)
+		MapClass::UnselectAll();
+
+	// A player's view is their shroud.
+	ReplayState.ShroudEnabled = true;
+
+	// What each machine marks for its own player when objects are made or change hands.
+	for (int i = 0; i < TechnoClass::Array.Count; ++i)
+	{
+		TechnoClass* const pTechno = TechnoClass::Array.Items[i];
+		const bool own = pTechno->Owner == pHouse;
+		pTechno->IsOwnedByCurrentPlayer = own;
+		if (own)
+			pTechno->DiscoveredByCurrentPlayer = true;
+	}
+
+	if (ShroudTracker::IsActive())
+	{
+		ShroudView::WriteCopyToCells(pHouse);
+		pHouse->Visionary = ShroudTracker::IsVisionary(pHouse);
+	}
+	else
+	{
+		RedrawAfterPlaybackReveal();
+	}
+
+	Seek::RebuildSidebar();
+	auto& sidebar = SidebarClass::Instance;
+	sidebar.SidebarNeedsRedraw = true;
+	sidebar.SidebarBackgroundNeedsRedraw = true;
+	for (auto& strip : sidebar.Tabs)
+		strip.NeedsRedraw = true;
+
+	Debug::Log("[Replay] Watching from %ls (spawn.ini slot %d) from frame %d.\n", pHouse->UIName, slot,
 		static_cast<int>(Unsorted::CurrentFrame));
 	return true;
 }

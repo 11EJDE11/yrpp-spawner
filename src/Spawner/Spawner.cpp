@@ -33,6 +33,7 @@
 #include <Utilities/Debug.h>
 #include <Utilities/DumperTypes.h>
 #include <Misc/Bugfixes.Desyncs.h>
+#include <Misc/ShroudTracker.h>
 
 #include <Ext/Session/Body.h>
 #include <UI/DesyncDialog.h>
@@ -194,6 +195,9 @@ void Spawner::AssignHouses()
 		if (pHousesConfig->HandicapDifficulty != -1)
 			pHouse->AssignHandicap(pHousesConfig->HandicapDifficulty);
 	}
+
+	// With the spectator seat known and before anything on the map has looked around.
+	ShroudTracker::OnHousesAssigned();
 }
 
 bool Spawner::StartScenario(const char* pScenarioName)

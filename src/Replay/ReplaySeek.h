@@ -51,6 +51,10 @@ namespace ReplaySystem
 		// mostly not drawing while this holds.
 		bool IsSeeking();
 
+		// The sidebar's cameos, factory links and super weapons for the current player, as a keyframe
+		// load leaves them.
+		void RebuildSidebar();
+
 		// Stops a seek on whatever frame it has reached and returns to normal-speed, unpaused
 		// playback. A keyframe load still waiting for the next frame is dropped. Returns false when
 		// no seek was running.

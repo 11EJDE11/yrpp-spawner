@@ -45,6 +45,13 @@ namespace ReplaySystem
 	// ReplaySpectator. Taken by the in-game menu's Observe. One-way: Take Over is refused from it.
 	bool SwitchToSpectatorView();
 
+	// Whether playback shows the whole map from the spectator seat.
+	bool IsSpectatorView();
+
+	// Moves the seat to a human player's house mid-playback: their shroud, sidebar, power and money, as
+	// a launch with ReplayViewPlayer would show. Keyframe loads keep it.
+	bool SwitchSeat(HouseClass* pHouse);
+
 	// Hands the viewer the house being watched at the start of the next frame: playback stops and
 	// the game carries on as an ordinary one, still with no network. Refused with a notice while
 	// seeking, from a spectator or observer seat, or once that house has been defeated.

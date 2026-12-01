@@ -27,6 +27,8 @@
 #include "ReplaySystem.Internal.h"
 
 #include <Spawner/Spawner.h>
+#include <Misc/ShroudTracker.h>
+#include <Misc/ShroudView.h>
 #include <Utilities/Debug.h>
 #include <Vendor/miniz/miniz.h>
 
@@ -87,7 +89,50 @@ namespace ReplaySystem
 				int Frame = 0;
 				uint64_t FileBytes = 0;
 				KeyframeState::Snapshot Snapshot;
+				// Every player's shroud (ShroudTracker), deflated. Only keyframes made during playback have
+				// it; a load from one recorded in the game rebuilds the copies from the map instead.
+				std::vector<unsigned char> Shroud;
+				uint32_t ShroudRawBytes = 0;
 			};
+
+			void CaptureShroudCopies(Keyframe& keyframe)
+			{
+				std::vector<unsigned char> raw;
+				ShroudTracker::Serialize(raw);
+				if (raw.empty())
+					return;
+
+				size_t packedBytes = 0;
+				void* const pPacked = tdefl_compress_mem_to_heap(raw.data(), raw.size(), &packedBytes, 128);
+				if (!pPacked)
+					return;
+
+				auto const pBytes = static_cast<const unsigned char*>(pPacked);
+				keyframe.Shroud.assign(pBytes, pBytes + packedBytes);
+				keyframe.ShroudRawBytes = static_cast<uint32_t>(raw.size());
+				mz_free(pPacked);
+			}
+
+			// After the seat is back: the copies, then the seat's own into the cells, which hold whoever's
+			// shroud was on screen when the keyframe was made.
+			void RestoreShroudCopies(const Keyframe& keyframe)
+			{
+				if (!ShroudTracker::IsActive())
+					return;
+
+				if (!keyframe.Shroud.empty())
+				{
+					std::vector<unsigned char> raw(keyframe.ShroudRawBytes);
+					if (tinfl_decompress_mem_to_mem(raw.data(), raw.size(), keyframe.Shroud.data(), keyframe.Shroud.size(), 0) == raw.size())
+						ShroudTracker::Deserialize(raw);
+				}
+
+				if (HouseClass* const pPlayer = HouseClass::CurrentPlayer)
+				{
+					ShroudView::WriteCopyToCells(pPlayer);
+					pPlayer->Visionary = ShroudTracker::IsVisionary(pPlayer);
+				}
+			}
 
 			struct SeekState
 			{
@@ -289,6 +334,7 @@ namespace ReplaySystem
 				// Capture the state playback continues from once SaveGame has returned.
 				Keyframe keyframe;
 				keyframe.Frame = frame;
+				CaptureShroudCopies(keyframe);
 				if (!keyframe.Snapshot.CaptureAfterSave())
 				{
 					Debug::Log("[Replay] Could not capture post-save simulation state for keyframe %d.\n",
@@ -625,6 +671,7 @@ namespace ReplaySystem
 				}
 
 				ReplayState.DivergenceReported = false;
+				RestoreShroudCopies(keyframe);
 
 				// The panel is still on screen but the world under it has been swapped out.
 				Overlay::CancelInteraction();
@@ -1045,6 +1092,11 @@ namespace ReplaySystem
 				: 0;
 
 			return std::max(recorded, played);
+		}
+
+		void RebuildSidebar()
+		{
+			RebuildSidebarForCurrentPlayer();
 		}
 
 		int RecordedFPS()

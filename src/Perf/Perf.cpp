@@ -19,6 +19,8 @@
 
 #include "Perf.h"
 
+#include <Misc/ShroudTracker.h>
+
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 
@@ -123,6 +125,7 @@ bool Perf::HookListed(const wchar_t* module, DWORD address, DWORD length, const 
 DEFINE_HOOK(0x6BD7CB, WinMain_PerfPatches, 0x5)
 {
 	Perf::MapRevealer::Apply();
+	ShroudTracker::Apply();
 	Perf::EmptyCells::Apply();
 	Perf::Weapons::Apply();
 	Perf::Detach::Check();

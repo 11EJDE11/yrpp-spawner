@@ -18,6 +18,8 @@
 */
 
 #include <Replay/ReplaySystem.h>
+#include <Misc/ShroudTracker.h>
+#include <Misc/ShroudView.h>
 #include <Spawner/Spawner.h>
 #include <Utilities/Macro.h>
 #include <HouseClass.h>
@@ -225,6 +227,9 @@ DEFINE_JUMP(LJMP, 0x6A91EE, 0x6A9208); // SidebarClass::StripClass::AI, the upda
 // Set observer mode after game load
 DEFINE_HOOK(0x67E720, LoadGame_After, 0x5)
 {
+	ShroudView::OnGameLoaded();
+	ShroudTracker::OnGameLoaded();
+
 	if (!Spawner::Enabled || SessionClass::IsCampaign())
 		return 0;
 

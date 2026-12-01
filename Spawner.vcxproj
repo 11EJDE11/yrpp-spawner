@@ -25,6 +25,7 @@
     <!-- Commands -->
     <ClCompile Include="$(ThisDir)\src\Commands\Commands.cpp" />
     <ClCompile Include="$(ThisDir)\src\Commands\ReplayCommands.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Commands\ShroudViewCommands.cpp" />
     <!-- Ext -->
     <ClCompile Include="$(ThisDir)\src\Ext\Event\Body.cpp" />
     <ClCompile Include="$(ThisDir)\src\Ext\INIClass\Body.cpp" />
@@ -58,6 +59,8 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.SelectionInfo.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.Visibility.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.Zoom.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\ShroudTracker.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\ShroudView.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\GameView.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\QuickExit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Radar.CameraDrag.cpp" />
@@ -153,6 +156,7 @@
     <!-- Commands -->
     <ClInclude Include="$(ThisDir)\src\Commands\Commands.h" />
     <ClInclude Include="$(ThisDir)\src\Commands\ReplayCommands.h" />
+    <ClInclude Include="$(ThisDir)\src\Commands\ShroudViewCommands.h" />
     <!-- Ext -->
     <ClInclude Include="$(ThisDir)\src\Ext\Event\Body.h" />
     <ClInclude Include="$(ThisDir)\src\Ext\INIClass\Body.h" />
@@ -165,6 +169,8 @@
     <ClInclude Include="$(ThisDir)\src\Misc\Bugfixes.Desyncs.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\GameView.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Observers.Zoom.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\ShroudTracker.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\ShroudView.h" />
     <!-- Perf -->
     <ClInclude Include="$(ThisDir)\src\Perf\Perf.h" />
     <!-- Replay -->

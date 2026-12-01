@@ -42,6 +42,9 @@
 
 #include "Perf.h"
 
+#include <Misc/ShroudTracker.h>
+#include <Misc/ShroudView.h>
+
 #include <CellClass.h>
 #include <HouseClass.h>
 #include <MapClass.h>
@@ -378,15 +381,19 @@ public:
 	void _RevealArea0(const CoordStruct& coords, int radius, HouseClass* pHouse, bool onlyOutline, bool unknown,
 		bool fog, bool allowRevealByHeight, bool add)
 	{
+		ShroudTracker::OnReveal(true, coords, radius, pHouse, onlyOutline, unknown, fog, allowRevealByHeight, add);
 		const Revealer revealer(coords);
 		revealer.Reveal0(coords, radius, pHouse, onlyOutline, unknown, fog, allowRevealByHeight, add);
 		revealer.UpdateShroud(0, static_cast<size_t>(std::max(radius, 0)), false);
+		ShroudView::Flush();
 	}
 
 	void _RevealArea1(const CoordStruct& coords, int radius, HouseClass* pHouse, bool onlyOutline, bool unknown,
 		bool fog, bool allowRevealByHeight, bool add)
 	{
+		ShroudTracker::OnReveal(false, coords, radius, pHouse, onlyOutline, unknown, fog, allowRevealByHeight, add);
 		Revealer(coords).Reveal1(coords, radius, pHouse, onlyOutline, fog, allowRevealByHeight, add);
+		ShroudView::Flush();
 	}
 
 	void _RevealArea2(const CoordStruct& coords, int start, int radius, bool fog)
@@ -445,6 +452,11 @@ namespace Perf
 {
 	namespace MapRevealer
 	{
+		namespace
+		{
+			bool Applied = false;
+		}
+
 		void Apply()
 		{
 			if (!IsAres30p1())
@@ -462,6 +474,12 @@ namespace Perf
 			Patch::Apply_LJMP(0x5673A0, RevealArea0());
 			Patch::Apply_LJMP(0x5678E0, RevealArea1());
 			Patch::Apply_LJMP(0x567DA0, RevealArea2());
+			Applied = true;
+		}
+
+		bool IsApplied()
+		{
+			return Applied;
 		}
 	}
 }

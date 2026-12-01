@@ -23,6 +23,8 @@
 #include "ReplaySystem.h"
 
 #include <Misc/Observers.Zoom.h>
+#include <Misc/ShroudView.h>
+#include <HouseClass.h>
 #include <Drawing.h>
 #include <Surface.h>
 #include <Unsorted.h>
@@ -73,6 +75,8 @@ namespace ReplaySystem
 				Button_Faster,
 				Button_JumpEnd,
 				Button_Hide,
+				// Whose view is shown; a click steps to the next player's, then the whole map.
+				Button_View,
 				ButtonCount
 			};
 
@@ -121,6 +125,13 @@ namespace ReplaySystem
 				{
 					layout.Buttons[i] = { buttonX, buttonY, ButtonWidth, ButtonHeight };
 					buttonX += ButtonWidth + ButtonGap;
+				}
+
+				// The view button follows the transport buttons, as wide as the clock leaves room for.
+				if (ShroudView::ShowableCount() > 0)
+				{
+					const int viewWidth = std::clamp(width - 340, 50, 120);
+					layout.Buttons[Button_View] = { buttonX + 6, buttonY, viewWidth, ButtonHeight };
 				}
 
 				// Hide sits apart at the right-hand end, after the clock and speed readout.
@@ -356,6 +367,10 @@ namespace ReplaySystem
 					Controls::ToggleControlBar();
 					break;
 
+				case Button_View:
+					ShroudView::Step(1);
+					break;
+
 				default:
 					break;
 				}
@@ -412,6 +427,16 @@ namespace ReplaySystem
 				case Button_Hide:
 					DrawTriangleVertical(centreX - 5, centreY - 3, 11, 6, true, glyph);
 					break;
+
+				case Button_View:
+				{
+					HouseClass* const pShown = ShroudView::ShownHouse();
+					RectangleStruct bounds = rect;
+					Point2D location = { rect.Width / 2, 1 };
+					DSurface::Composite->DrawText(pShown ? pShown->UIName : L"Whole map", &bounds, &location,
+						glyph, 0, TextPrintType::Point6 | TextPrintType::Center | TextPrintType::FullShadow);
+					break;
+				}
 
 				default:
 					break;
@@ -690,6 +715,9 @@ namespace ReplaySystem
 			const bool canRewind = Seek::EarliestSeekableFrame() < Seek::CurrentFrame();
 			for (int i = 0; i < ButtonCount; ++i)
 			{
+				if (layout.Buttons[i].Width <= 0)
+					continue;
+
 				const bool needsRewind = (i == Button_JumpStart);
 				DrawButton(layout.Buttons[i], i, !needsRewind || canRewind);
 			}

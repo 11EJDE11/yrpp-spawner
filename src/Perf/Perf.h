@@ -41,7 +41,7 @@
 
 namespace Perf
 {
-	namespace MapRevealer { void Apply(); }
+	namespace MapRevealer { void Apply(); bool IsApplied(); }
 	namespace EmptyCells { void Apply(); }
 	namespace Weapons { void Apply(); }
 	namespace Detach { void Check(); }
