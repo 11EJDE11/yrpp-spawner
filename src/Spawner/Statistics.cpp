@@ -194,7 +194,8 @@ DEFINE_HOOK(0x448524, BuildingClass_Captured_SendStatistics, 0x7)
 		: DontSend;
 }
 
-// CellClass::Goodie_Check, before the crate count is incremented.
+// CellClass::Goodie_Check, before the crate count is incremented. Like captured buildings above,
+// the game only counts crates in Internet games, and spawner games are LAN games.
 DEFINE_HOOK(0x481D6B, CellClass_GoodieCheck_CountCrate, 0x7)
 {
 	enum { Count = 0x481D74, DontCount = 0x481D86 };

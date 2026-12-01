@@ -17,19 +17,19 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "Spawner.h"
 #include "NetHack.h"
+#include "Spawner.h"
 #include <Replay/ReplaySeek.h>
 #include <Replay/ReplaySystem.h>
 #include <UI/DesyncDialog.h>
-
-#include <HouseClass.h>
-#include <SessionClass.h>
-#include <BeaconManagerClass.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
-#include <Unsorted.h>
+
+#include <BeaconManagerClass.h>
 #include <CCINIClass.h>
+#include <HouseClass.h>
+#include <SessionClass.h>
+#include <Unsorted.h>
 
 DEFINE_HOOK(0x6BD7C5, WinMain_SpawnerInit, 0x6)
 {
@@ -46,7 +46,6 @@ DEFINE_HOOK(0x6BD7C5, WinMain_SpawnerInit, 0x6)
 
 			Patch::Apply_LJMP(0x5D74A0, 0x5D7570);   // MPGameModeClass_AllyTeams
 			Patch::Apply_LJMP(0x501721, 0x501736);   // HouseClass_ComputerParanoid
-			//Patch::Apply_LJMP(0x686A9E, 0x686AC6); // ReadScenario_InitSomeThings - Moved to a hook to allow conditional toggling of Special house's alliances.
 		}
 
 		{ // NetHack
@@ -65,6 +64,10 @@ DEFINE_HOOK(0x6BD7C5, WinMain_SpawnerInit, 0x6)
 		{ // Cooperative
 			Patch::Apply_LJMP(0x553321, 0x5533C5); // LoadProgressMgr_Draw_CooperativeDescription
 			Patch::Apply_LJMP(0x55D0DF, 0x55D0E8); // AuxLoop_Cooperative_EndgameCrashFix
+
+			// Bypass IsCooperative so LAN or Internet co-op show the multiplayer score screen.
+			Patch::Apply_LJMP(0x685858, 0x68586C); // Do_Win
+			Patch::Apply_LJMP(0x685FA2, 0x685FB6); // Do_Lose
 		}
 
 		// Set ConnTimeout, for the wait at the start and the one restarted whenever anyone's loading
@@ -330,7 +333,7 @@ DEFINE_HOOK(0x686D46, ReadScenarioINI_MissionININame, 0x5)
 
 	if (Spawner::GetConfig()->ReadMissionSection)
 	{
-		pFile->SetFileName("SPAWN.INI");
+		pFile->SetFileName(SpawnerConfig::FileName);
 		return 0x686D57;
 	}
 
@@ -346,7 +349,7 @@ DEFINE_HOOK(0x65F57F, BriefingDialog_MissionININame, 0x6)
 
 	if (Spawner::GetConfig()->ReadMissionSection)
 	{
-		pFile->SetFileName("SPAWN.INI");
+		pFile->SetFileName(SpawnerConfig::FileName);
 		return 0x65F58F;
 	}
 

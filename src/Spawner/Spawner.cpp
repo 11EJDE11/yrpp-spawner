@@ -66,7 +66,7 @@ void Spawner::Init()
 {
 	Spawner::Config = std::make_unique<SpawnerConfig>();
 
-	auto pINI = CCINIClass::LoadINIFile("SPAWN.INI");
+	auto pINI = CCINIClass::LoadINIFile(SpawnerConfig::FileName);
 	Spawner::Config->LoadFromINIFile(pINI);
 	CCINIClass::UnloadINIFile(pINI);
 }
@@ -359,7 +359,7 @@ bool Spawner::StartScenario(const char* pScenarioName)
 		// because Ares has LoadScreenText.Color and Phobos has Starkku's PR #1145
 		// 2025-05-28: Moved to a hook in Spawner.Hook.cpp - Starkku
 		// if (Spawner::Config->ReadMissionSection) // before parsing
-		//	 Patch::Apply_RAW(0x839724, "Spawn.ini");
+		// Patch::Apply_RAW(0x839724, "Spawn.ini");
 
 		bool result = ScenarioClass::StartScenario(pScenarioName, 1, 0);
 

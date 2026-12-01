@@ -57,16 +57,6 @@ DEFINE_HOOK(0x4A3B4B, FetchResource_SpawnerResources, 0x9)
 }
 
 /**
- *  The CRC-skip window a game loaded from a save starts with. Queue_AI_Multiplayer
- *  sets its CDTimer to start at the current frame and to last current frame + 256,
- *  so after loading a save from frame F desyncs went unnoticed until frame 2F + 256.
- *  It is meant to be 256 frames, as it is when a new game starts at frame 0.
- *
- *  0x647849: `lea eax, [ecx+100h]` -> `mov eax, 100h` and a nop.
- */
-DEFINE_PATCH(0x647849, 0xB8, 0x00, 0x01, 0x00, 0x00, 0x90);
-
-/**
  *  Make the desync dialogs full-screen "menu" dialogs.
  *
  *  OwnerDraw::Draw_Menu picks a dialog's backdrop from its element's LayoutBand,
