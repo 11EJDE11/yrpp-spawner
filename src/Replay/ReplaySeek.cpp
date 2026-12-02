@@ -577,7 +577,24 @@ namespace ReplaySystem
 
 				auto& sidebar = static_cast<SidebarAccess&>(SidebarClass::Instance);
 
-				// Every cameo points at the watched house's factory for its type, or at none.
+				for (auto& strip : sidebar.Tabs)
+					static_cast<StripAccess&>(strip).Recalc();
+
+				for (auto const pBuilding : BuildingClass::Array)
+				{
+					if (pBuilding->Owner == pPlayer)
+						static_cast<BuildingAccess*>(pBuilding)->UpdateBuildables();
+				}
+
+				for (int i = 0; i < pPlayer->Supers.Count; ++i)
+				{
+					if (pPlayer->Supers.Items[i]->IsPresent)
+						sidebar.AddCameo(AbstractType::Special, i);
+				}
+
+				// Every cameo points at the watched house's factory for its type, or at none. After the cameos
+				// are added: a seat change adds the new player's, and one whose building was already under way
+				// would otherwise show no progress, and the building go up without its cameo ever changing.
 				auto relink = [&sidebar, pPlayer](auto const& types)
 				{
 					for (int i = 0; i < types.Count; ++i)
@@ -602,21 +619,6 @@ namespace ReplaySystem
 						for (auto& cameo : pLists[tab])
 							cameo.unknown_10 = 0;
 					}
-				}
-
-				for (auto& strip : sidebar.Tabs)
-					static_cast<StripAccess&>(strip).Recalc();
-
-				for (auto const pBuilding : BuildingClass::Array)
-				{
-					if (pBuilding->Owner == pPlayer)
-						static_cast<BuildingAccess*>(pBuilding)->UpdateBuildables();
-				}
-
-				for (int i = 0; i < pPlayer->Supers.Count; ++i)
-				{
-					if (pPlayer->Supers.Items[i]->IsPresent)
-						sidebar.AddCameo(AbstractType::Special, i);
 				}
 
 				// A building waiting to be placed belongs to whoever was the current player at the save.

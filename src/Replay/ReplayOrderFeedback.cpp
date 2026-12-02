@@ -35,6 +35,9 @@
 #include <VocClass.h>
 #include <VoxClass.h>
 
+#include <algorithm>
+#include <iterator>
+
 namespace ReplaySystem
 {
 	namespace OrderFeedback
@@ -57,7 +60,15 @@ namespace ReplaySystem
 			// (0x637A10) on its release - and only the release sends anything, a PLANCOMMIT. The first
 			// order added to a route is the earliest the recording shows of it; the route's nodes only
 			// appear as those orders run, so that is also when the player first had anything drawn.
-			bool WatchedPlayerPlanning = false;
+			// Followed for every house, so a seat change mid-route shows the new seat's.
+			bool PlayerPlanning[32] {};
+
+			bool* PlanningOf(int houseIndex)
+			{
+				return houseIndex >= 0 && houseIndex < static_cast<int>(std::size(PlayerPlanning))
+					? &PlayerPlanning[houseIndex]
+					: nullptr;
+			}
 
 			void PlaySound(int sound)
 			{
@@ -203,29 +214,32 @@ namespace ReplaySystem
 		void OnEventInjected(const EventClass& event)
 		{
 			const HouseClass* const pWatched = HouseClass::CurrentPlayer;
-			if (!pWatched || event.HouseIndex != pWatched->ArrayIndex)
-				return;
+			const bool watched = pWatched && event.HouseIndex == pWatched->ArrayIndex;
 
 			// The spectator seat watches the recording player's house as an observer, so it shows
 			// their lines but neither speaks for them nor shows their planning.
 			const bool seeking = Seek::IsSeeking();
-			const bool speaks = !seeking && !ReplaySystem::IsSpectatorPlayback();
+			const bool speaks = watched && !seeking && !ReplaySystem::IsSpectatorPlayback();
 
 			// Followed through a seek as well, which runs every frame's events on the way.
-			if (event.Type == EventType::MegaMission
+			bool* const pPlanning = PlanningOf(event.HouseIndex);
+			if (pPlanning && event.Type == EventType::MegaMission
 				&& event.MegaMission.PlanningState == PlanningOrderState::Adding
-				&& !WatchedPlayerPlanning)
+				&& !*pPlanning)
 			{
-				WatchedPlayerPlanning = true;
+				*pPlanning = true;
 				if (speaks)
 					PlaySound(RulesClass::Instance->StartPlanningModeSound);
 			}
-			else if (event.Type == EventType::PlanCommit && WatchedPlayerPlanning)
+			else if (pPlanning && event.Type == EventType::PlanCommit && *pPlanning)
 			{
-				WatchedPlayerPlanning = false;
+				*pPlanning = false;
 				if (speaks)
 					PlaySound(RulesClass::Instance->EndPlanningModeSound);
 			}
+
+			if (!watched)
+				return;
 
 			if (seeking)
 				return;
@@ -295,13 +309,16 @@ namespace ReplaySystem
 		bool IsWatchedPlayerPlanning()
 		{
 			// Asked as render draws, so switching to the spectator seat mid-playback takes effect at once.
-			return WatchedPlayerPlanning && ReplaySystem::IsPlaybackActive() && !ReplaySystem::IsSpectatorPlayback();
+			const HouseClass* const pWatched = HouseClass::CurrentPlayer;
+			const bool* const pPlanning = pWatched ? PlanningOf(pWatched->ArrayIndex) : nullptr;
+			return pPlanning && *pPlanning && ReplaySystem::IsPlaybackActive()
+				&& !ReplaySystem::IsSpectatorPlayback();
 		}
 
 		void Reset()
 		{
 			Pending = FrameFeedback {};
-			WatchedPlayerPlanning = false;
+			std::fill(std::begin(PlayerPlanning), std::end(PlayerPlanning), false);
 		}
 	}
 }
