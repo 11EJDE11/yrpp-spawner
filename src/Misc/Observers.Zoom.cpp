@@ -116,7 +116,7 @@ namespace ObserverZoom
 		// as at least a 60th of a second, as the timer makes it; the frames a second that gives is what
 		// the game can hold. Two blocks under 58 step the zoom back in a notch and stop it going out
 		// that far again; half a minute of plenty of room lets it out a notch again. And while the game
-		// is under 58 anyway - a big battle, a slow computer - it does not zoom out at all.
+		// is under 58 anyway - a big battle, a slow computer - it does not zoom out past the normal size.
 		namespace Guard
 		{
 			constexpr int BlockFrames = 64;
@@ -150,6 +150,12 @@ namespace ObserverZoom
 		double AnchorScreenX = 0.0, AnchorScreenY = 0.0;
 		double AnchorWorldX = 0.0, AnchorWorldY = 0.0;
 
+		// While it does, the centre of what the screen shows, in world pixels. The camera is kept to the
+		// map for the size drawn, which is the larger one while the zoom animates: near the map's edge
+		// it can stop short of that centre, and the part shown is then cut off-centre to reach it.
+		bool Following = false;
+		double FollowX = 0.0, FollowY = 0.0;
+
 		std::chrono::steady_clock::time_point LastTick {};
 		bool HaveTick = false;
 
@@ -172,6 +178,33 @@ namespace ObserverZoom
 
 			ForceFullDraw = true;
 			Guard::Settling = Guard::ResizeFrames;
+		}
+
+		// A centre for the tactical view kept to the map, as Tactical::Convert_XY keeps it for a view
+		// the size of the game's view bounds; true if it moved.
+		bool ClampToMap(Point2D& centre)
+		{
+			return reinterpret_cast<bool(__thiscall*)(TacticalClass*, Point2D*)>(0x6D8640)(TacticalClass::Instance, &centre);
+		}
+
+		// The same for a view of another size, keeping the centre's fraction of a pixel where not clamped.
+		void ClampToMap(double& x, double& y, int width, int height)
+		{
+			auto& bounds = DSurface::ViewBounds;
+			const auto saved = bounds;
+			bounds.Width = width;
+			bounds.Height = height;
+
+			Point2D centre { static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)) };
+			const Point2D wanted = centre;
+			ClampToMap(centre);
+			bounds = saved;
+
+			if (centre.X != wanted.X)
+				x = centre.X;
+
+			if (centre.Y != wanted.Y)
+				y = centre.Y;
 		}
 
 		RectangleStruct ViewFor(double zoom)
@@ -224,6 +257,7 @@ namespace ObserverZoom
 			}
 
 			Drawn = 1.0;
+			Following = false;
 			CropX = Screen.X;
 			CropY = Screen.Y;
 			CropScale = 1.0;
@@ -359,21 +393,19 @@ namespace ObserverZoom
 			if (!Active && !Applied)
 				Screen = DSurface::ViewBounds;
 
-			// The camera follows the zoom so the anchored point stays under the cursor: the screen's
-			// view is centred on the tactical view's centre, so a point dx screen pixels from the
-			// screen's centre is dx / Shown world pixels from it.
-			if (Anchored)
+			// What the screen shows follows the zoom so the anchored point stays under the cursor: a
+			// point dx screen pixels from the screen's centre is dx / Shown world pixels from the centre
+			// shown. That centre is kept to the map as for the size shown - not the size drawn, which is
+			// larger while the zoom animates and would hold it back from the map's edge.
+			const bool anchoring = Anchored;
+			double centreX = 0.0, centreY = 0.0;
+			if (anchoring)
 			{
-				const double centreX = Screen.X + Screen.Width / 2.0;
-				const double centreY = Screen.Y + Screen.Height / 2.0;
-				Point2D position {
-					static_cast<int>(std::lround(AnchorWorldX - (AnchorScreenX - centreX) / Shown)),
-					static_cast<int>(std::lround(AnchorWorldY - (AnchorScreenY - centreY) / Shown))
-				};
-
-				auto const pTactical = TacticalClass::Instance;
-				if (position.X != pTactical->TacticalCoord1.X || position.Y != pTactical->TacticalCoord1.Y)
-					pTactical->SetTacticalPosition(&position);
+				centreX = AnchorWorldX - (AnchorScreenX - (Screen.X + Screen.Width / 2.0)) / Shown;
+				centreY = AnchorWorldY - (AnchorScreenY - (Screen.Y + Screen.Height / 2.0)) / Shown;
+				ClampToMap(centreX, centreY,
+					std::max(1, static_cast<int>(std::lround(Screen.Width / Shown))),
+					std::max(1, static_cast<int>(std::lround(Screen.Height / Shown))));
 
 				if (Shown == Target)
 					Anchored = false;
@@ -383,20 +415,56 @@ namespace ObserverZoom
 			{
 				if (Active || Applied)
 					Deactivate();
+			}
+			else
+			{
+				// Draw at the more zoomed out of where it is and where it goes; settle on the target
+				// once there.
+				double drawn = Active ? Drawn : std::min(Shown, Target);
+				if (Target < drawn)
+					drawn = Target;
+				else if (Shown == Target)
+					drawn = Target;
 
-				return;
+				if (!Active || !Applied || drawn != Drawn)
+					DrawAt(drawn);
 			}
 
-			// Draw at the more zoomed out of where it is and where it goes; settle on the target once
-			// there.
-			double drawn = Active ? Drawn : std::min(Shown, Target);
-			if (Target < drawn)
-				drawn = Target;
-			else if (Shown == Target)
-				drawn = Target;
+			// The camera goes to that centre once the view has its new size, as near as the map lets a
+			// view that size; UpdateCrop cuts the part shown where the centre is.
+			Following = anchoring && Active;
+			FollowX = centreX;
+			FollowY = centreY;
+			if (anchoring)
+			{
+				Point2D position { static_cast<int>(std::lround(centreX)), static_cast<int>(std::lround(centreY)) };
+				ClampToMap(position);
 
-			if (!Active || !Applied || drawn != Drawn)
-				DrawAt(drawn);
+				auto const pTactical = TacticalClass::Instance;
+				if (position.X != pTactical->TacticalCoord1.X || position.Y != pTactical->TacticalCoord1.Y)
+					pTactical->SetTacticalPosition(&position);
+			}
+		}
+
+		// The part of the view drawn that the screen shows: around the camera's centre, or around the
+		// centre a wheel zoom follows where the camera stopped short of it - inside the view drawn either
+		// way.
+		void UpdateCrop()
+		{
+			CropScale = 1.0 / Shown;
+			const double cropWidth = Screen.Width * CropScale;
+			const double cropHeight = Screen.Height * CropScale;
+
+			const auto& position = TacticalClass::Instance->TacticalPos;
+			const double left = Following
+				? View.X + (FollowX - position.X) - cropWidth / 2.0
+				: View.X + (View.Width - cropWidth) / 2.0;
+			const double top = Following
+				? View.Y + (FollowY - position.Y) - cropHeight / 2.0
+				: View.Y + (View.Height - cropHeight) / 2.0;
+
+			CropX = std::max(double(View.X), std::min(left, View.X + View.Width - cropWidth));
+			CropY = std::max(double(View.Y), std::min(top, View.Y + View.Height - cropHeight));
 		}
 
 #pragma endregion State
@@ -676,15 +744,9 @@ namespace ObserverZoom
 			}
 		}
 
-		// Scales the part of the view drawn that is shown into the screen's view.
+		// Scales the part of the view drawn that is shown (UpdateCrop) into the screen's view.
 		void Present(DSurface* pSource, DSurface* pTarget)
 		{
-			CropScale = 1.0 / Shown;
-			const double cropWidth = Screen.Width * CropScale;
-			const double cropHeight = Screen.Height * CropScale;
-			CropX = std::clamp(View.X + (View.Width - cropWidth) / 2.0, double(View.X), View.X + View.Width - cropWidth);
-			CropY = std::clamp(View.Y + (View.Height - cropHeight) / 2.0, double(View.Y), View.Y + View.Height - cropHeight);
-
 			auto const pSourceBits = static_cast<BYTE*>(pSource->Lock(0, 0));
 			if (!pSourceBits)
 				return;
@@ -816,6 +878,8 @@ namespace ObserverZoom
 			RenderTactical(DSurface::Composite, draw, 1);
 			useScreen();
 
+			// Before the sidebar: the radar's box shows the part cut.
+			UpdateCrop();
 			DrawSidebarAndTabs(pScreen, complete);
 
 			useZoom();
@@ -883,16 +947,18 @@ namespace ObserverZoom
 			if (std::abs(std::log(target)) < 0.05) // through the normal size on the way
 				target = 1.0;
 
-			// Not out at all while the game cannot hold 60 as it is.
-			if (target < Target && Guard::SlowNow)
+			// Not out past the normal size while the game cannot hold 60 as it is. Back out to it is
+			// fine: zoomed in draws less than it.
+			const double floor = std::min(Target, 1.0);
+			if (target < floor && Guard::SlowNow)
 			{
-				target = Target;
+				target = floor;
 				const auto now = std::chrono::steady_clock::now();
 				if (std::chrono::duration<double>(now - Guard::RefusedAt).count() > 3.0)
 				{
 					Guard::RefusedAt = now;
 					MessageListClass::Instance.PrintMessage(
-						L"Cannot zoom out: the game is running below 60 FPS.", 0x96, -1, true);
+						L"Cannot zoom out past 100%: the game is running below 60 FPS.", 0x96, -1, true);
 				}
 			}
 
@@ -918,6 +984,7 @@ namespace ObserverZoom
 	void Reset()
 	{
 		Anchored = false;
+		Following = false;
 		Guard::Sum = Guard::SumHeld = 0.0;
 		Guard::Frames = Guard::SlowBlocks = Guard::SkipBlocks = 0;
 		Guard::SlowRun = 0;
@@ -968,6 +1035,44 @@ DEFINE_HOOK(0x4F459D, GScreenClass_Render_ObserverZoomEnd, 0x6)
 	}
 
 	return 0;
+}
+
+// RadarClass::Draw_It calls Render_Radar, which makes the radar's box from the view bounds: their size,
+// and the cell at their centre (from the tactical view's position). It runs with the sidebar, under
+// the screen's view bounds, so zoomed the box kept the normal size and missed the centre. It gets
+// the part of the battlefield the screen shows instead: the bounds that size, and the position moved
+// so that their centre is the centre shown. The call is made here - a hook must not let Syringe run
+// a relative call it took the place of.
+DEFINE_HOOK(0x653374, RadarClass_DrawIt_ObserverZoom, 0x5)
+{
+	GET(void*, pRadar, ESI);
+	auto const renderRadar = reinterpret_cast<bool(__thiscall*)(void*)>(0x656EC0);
+
+	auto const pTactical = TacticalClass::Instance;
+	if (!Active || !pTactical)
+	{
+		renderRadar(pRadar);
+		return 0x653379;
+	}
+
+	auto& bounds = DSurface::ViewBounds;
+	auto& position = pTactical->TacticalPos;
+	const auto savedBounds = bounds;
+	const auto savedPosition = position;
+
+	bounds = {
+		View.X, View.Y,
+		std::max(1, static_cast<int>(std::lround(Screen.Width * CropScale))),
+		std::max(1, static_cast<int>(std::lround(Screen.Height * CropScale)))
+	};
+	position.X += static_cast<int>(std::lround(CropX - View.X));
+	position.Y += static_cast<int>(std::lround(CropY - View.Y));
+
+	renderRadar(pRadar);
+
+	bounds = savedBounds;
+	position = savedPosition;
+	return 0x653379;
 }
 
 // The wheel over the battlefield zooms, for observers; elsewhere - over the sidebar - it scrolls the
