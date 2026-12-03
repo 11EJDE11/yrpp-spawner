@@ -17,8 +17,8 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Zoom for observers: the mouse wheel over the battlefield zooms in or out, a middle click goes back
-// to the normal size.
+// Zoom for observers - and for players in skirmish and campaign if [Options] SinglePlayerZoom is on:
+// the mouse wheel over the battlefield zooms in or out, a middle click goes back to the normal size.
 //
 // The game draws the battlefield into the composite surface over DSurface::ViewBounds, with a tile
 // surface caching the terrain, Z and A buffers the size of the view, and the tactical view's own
@@ -40,6 +40,7 @@
 #include "Observers.Zoom.h"
 #include "GameView.h"
 
+#include <Main.h>
 #include <Utilities/Macro.h>
 #include <Utilities/Debug.h>
 
@@ -48,6 +49,7 @@
 #include <GScreenClass.h>
 #include <MapClass.h>
 #include <MessageListClass.h>
+#include <SessionClass.h>
 #include <Surface.h>
 #include <TacticalClass.h>
 #include <WWMouseClass.h>
@@ -161,7 +163,15 @@ namespace ObserverZoom
 
 #pragma region Game
 
-		bool Allowed() { return GameView::IsObserving(); }
+		// Observers always; players too in skirmish and campaign, with [Options] SinglePlayerZoom - never
+		// online, where what a player sees must stay the same for everyone.
+		bool Allowed()
+		{
+			if (GameView::IsObserving())
+				return true;
+
+			return Main::GetConfig()->SinglePlayerZoom && SessionClass::IsSingleplayer() && TacticalClass::Instance;
+		}
 
 		// Sets the game's view to a size: the view bounds, the tactical view's own copy (which keeps its
 		// centre, clamped), and the buffers.

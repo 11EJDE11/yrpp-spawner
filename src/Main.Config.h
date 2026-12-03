@@ -29,6 +29,7 @@ public:
 	bool QuickExit;
 	bool SingleProcAffinity;
 	bool SkipScoreScreen;
+	bool SinglePlayerZoom;
 	bool SpeedControl;
 
 	// Video
@@ -57,6 +58,7 @@ public:
 		, QuickExit { false }
 		, SingleProcAffinity { true }
 		, SkipScoreScreen { false }
+		, SinglePlayerZoom { false }
 		, SpeedControl { false }
 
 		// Video
