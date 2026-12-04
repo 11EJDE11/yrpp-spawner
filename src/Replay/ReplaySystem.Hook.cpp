@@ -35,6 +35,7 @@
 #include <EventClass.h>
 #include <Helpers/Cast.h>
 #include <HouseClass.h>
+#include <MouseClass.h>
 #include <PlanningTokenClass.h>
 #include <PowerClass.h>
 #include <ProgressScreenClass.h>
@@ -779,6 +780,11 @@ DEFINE_HOOK(0x4F4583, GScreenClass_Render_DrawReplayOverlay, 0x6)
 	return 0;
 }
 
+// MouseClass::AI, at its call to ScrollClass::AI. While the panel has the cursor, the battlefield's
+// scrolling (Scroll_AI) is left out, but not the rest of the chain: TabClass::AI and what it calls
+// keep the money counter, the sidebar's strips, the power bar and the radar up to date. Skipping it
+// all froze them for as long as the cursor stayed on the panel. That chain runs with no key, as
+// whatever was pressed was the panel's.
 DEFINE_HOOK(0x5BDF13, MouseClass_AI_ReplayOverlayInput, 0x8)
 {
 	enum { SkipInputChain = 0x5BDF24 };
@@ -789,7 +795,14 @@ DEFINE_HOOK(0x5BDF13, MouseClass_AI_ReplayOverlayInput, 0x8)
 		const int mouseY = WWMouseClass::Instance->GetY();
 
 		if (ReplaySystem::Overlay::ProcessMouseInput(mouseX, mouseY))
+		{
+			GET(TabClass*, pThis, ESI);
+			GET_STACK(Point2D*, pPosition, 0x24);
+
+			int noKey = 0; // KN_NONE
+			reinterpret_cast<void(__thiscall*)(TabClass*, int*, Point2D*)>(0x6D0680)(pThis, &noKey, pPosition); // TabClass::AI
 			return SkipInputChain;
+		}
 	}
 
 	return 0;
