@@ -146,6 +146,10 @@ namespace
 
 		int RecvWatermark = -1;
 		Clock::time_point RecvAdvancedAt {}; // RecvWatermark last moved on
+		// While the frames it hasn't acknowledged don't fit one DOWN: the last frame earlier DOWNs
+		// carried (-1 otherwise), and when DOWNs last started again from RecvWatermark.
+		int SentThrough = -1;
+		Clock::time_point SentThroughSince {};
 		int ExecFrame = 0;
 		uint32_t DownSeq = 0;
 		int Copies = MinCopies;
@@ -418,6 +422,17 @@ namespace
 		return open;
 	}
 
+	size_t FirstEventFrameAfter(int after);
+
+	// What the frames after `after`, through the last closed one, take in a DOWN.
+	int UnackedBytes(int after)
+	{
+		int bytes = 0;
+		for (size_t i = FirstEventFrameAfter(after); i < g_eventFrames.size() && g_eventFrames[i].Frame <= g_closedThrough; ++i)
+			bytes += 5 + g_eventFrames[i].Bytes;
+		return bytes;
+	}
+
 	size_t FirstEventFrameAfter(int after)
 	{
 		size_t lo = 0, hi = g_eventFrames.size();
@@ -527,8 +542,8 @@ namespace
 		w.Header(MsgDown);
 		w.U32(g_config.GameId);
 		w.U32(++slot.DownSeq);
-		const int coverFrom = slot.RecvWatermark;
-		w.U32((uint32_t)coverFrom);
+		const int coverAt = w.len;
+		w.U32(0); // coverFrom, patched below
 		const int closedAt = w.len;
 		w.U32(0); // closedThrough, patched below
 		w.U32(slot.NextCmdSeq - 1);
@@ -549,6 +564,26 @@ namespace
 		for (auto& c : g_ctrls)
 			ctrlBytes += 5 + (int)c.Payload.size();
 		const int ctrlReserve = std::min(300, ctrlBytes);
+
+		// Everything the client hasn't acknowledged, when it fits: each DOWN repeats it, so any one that
+		// arrives fills a gap. When it doesn't (a long round trip and many orders), repeating the oldest
+		// frames would give the client one datagram of new frames a round trip (tun53: 5 players through a
+		// 280 ms relay stalled a round trip at a time, nearly every DOWN a duplicate, until the host went
+		// silent). Then each DOWN carries on from what the earlier ones carried, and starts again from the
+		// acknowledged frame if that hasn't moved for a round trip and a half (a DOWN and its copies lost).
+		int coverFrom = slot.RecvWatermark;
+		const bool overflow = UnackedBytes(slot.RecvWatermark) > w.Free() - 2 - ctrlReserve - 2;
+		if (overflow)
+		{
+			const auto now = Clock::now();
+			const int rttMs = std::max(slot.RttMs, 50);
+			const auto progress = std::max(slot.RecvAdvancedAt, slot.SentThroughSince);
+			if (slot.SentThrough > slot.RecvWatermark && now - progress < Ms(rttMs * 3 / 2 + 50))
+				coverFrom = slot.SentThrough;
+			else
+				slot.SentThroughSince = now;
+		}
+		w.PatchU32(coverAt, (uint32_t)coverFrom);
 
 		const int countAt = w.len;
 		w.U16(0);
@@ -580,6 +615,7 @@ namespace
 		}
 		w.PatchU16(countAt, frames);
 		w.PatchU32(closedAt, (uint32_t)closedThrough);
+		slot.SentThrough = overflow ? closedThrough : -1;
 
 		const int ctrlCountAt = w.len;
 		w.U8(0);
@@ -2496,6 +2532,7 @@ bool V5Host::StartFromTakeover(const TakeoverState& state, int localHouse, const
 		s.LastHeard = now;
 		s.NextCmdSeq = t.NextCmdSeq;
 		s.RecvWatermark = t.ClosedThrough;
+		s.SentThrough = -1;
 		s.RecvAdvancedAt = Clock::now();
 		s.Peer = t.House == localHouse ? V5Host::LocalPeer : -2;
 		for (int peer = 0; peer < 8 && s.Peer == -2 && g_peerHousesKnown; ++peer)
@@ -2788,6 +2825,7 @@ bool V5Host::AdmitDuringTakeoverHold(const TakeoverSlot& t, const std::vector<Ta
 	s.LastHeard = Clock::now();
 	s.NextCmdSeq = t.NextCmdSeq;
 	s.RecvWatermark = t.ClosedThrough;
+	s.SentThrough = -1;
 	s.RecvAdvancedAt = Clock::now();
 	s.UnstableNotified = false;
 	s.DisconnectNotified = false;
