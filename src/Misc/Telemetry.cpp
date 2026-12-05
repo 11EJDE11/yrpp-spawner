@@ -705,10 +705,10 @@ void Telemetry::OnGameLoopFinished()
 	Line("end", Fmt(
 		"\"mode\":\"%s\",\"won\":%d,\"lost\":%d,\"defeated\":%d,\"connection_lost\":%d,\"out_of_sync\":%d,"
 		"\"saw_completion\":%d,\"desyncs\":%d,\"queue_ms\":%.0f,\"slow_frames\":%d,\"unmatched\":%d,"
-		"\"delay_ms\":%s,\"delay_frames\":%s",
+		"\"delay_ms\":%s,\"delay_frames\":%s,\"max_datagram\":%d",
 		ModeName(), me && me->IsWinner ? 1 : 0, me && me->IsLoser ? 1 : 0, me && me->Defeated ? 1 : 0,
 		*reinterpret_cast<int*>(0xB0BD78), (int)*reinterpret_cast<bool*>(0xA8B8C2), (int)*reinterpret_cast<bool*>(0xA8B8C1),
-		g_total.Desyncs, queueMs, slow, unmatched, delayMs.c_str(), delayFrames.c_str()));
+		g_total.Desyncs, queueMs, slow, unmatched, delayMs.c_str(), delayFrames.c_str(), FaultInject::MaxDatagram()));
 }
 
 void Telemetry::OnProcessExit()

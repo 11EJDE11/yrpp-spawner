@@ -52,4 +52,7 @@ namespace FaultInject
 
 	// One line of counters for the telemetry ("sent dropped delayed dup").
 	std::string Summary();
+
+	// The largest datagram handed to sendto so far (tunnel header included), whether or not faults are on.
+	int MaxDatagram();
 }

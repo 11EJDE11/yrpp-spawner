@@ -240,8 +240,18 @@ bool FaultInject::Enabled()
 	return g_enabled;
 }
 
+namespace { volatile LONG g_maxDatagram = 0; }
+
+int FaultInject::MaxDatagram()
+{
+	return g_maxDatagram;
+}
+
 int FaultInject::SendTo(uintptr_t s, const char* buf, int len, int flags, const void* to, int tolen, uint16_t peerKey)
 {
+	for (LONG seen = g_maxDatagram; len > seen; seen = g_maxDatagram)
+		InterlockedCompareExchange(&g_maxDatagram, len, seen);
+
 	if (!Enabled())
 		return sendto((SOCKET)s, buf, len, flags, reinterpret_cast<const sockaddr*>(to), tolen);
 
