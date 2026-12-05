@@ -59,14 +59,7 @@ void ProtocolZero::SendResponseTime2()
 
 	// Use the measured delivery delay when it is worse than the engine's slow mean.
 	const int cleanResponseTime = FastRetransmit::WorstDeliveryDelay();
-	if (LatencyLevel::FastResponse && cleanResponseTime >= 0)
-	{
-		// The engine's figure is a long running average: after a spell of lag it took ~80 s to come
-		// back down (18 ticks to 3), holding the level up the whole time. The delivery delay
-		// measures the same trip and follows it within seconds, both ways.
-		ipxResponseTime = cleanResponseTime;
-	}
-	else if (cleanResponseTime > ipxResponseTime)
+	if (cleanResponseTime > ipxResponseTime)
 		ipxResponseTime = cleanResponseTime;
 
 	// Both fields are single bytes; saturate rather than wrap, since a wrapped

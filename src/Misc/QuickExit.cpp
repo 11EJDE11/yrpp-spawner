@@ -21,7 +21,6 @@
 #include <Helpers/Macro.h>
 #include <HouseClass.h>
 #include <EventClass.h>
-#include <Misc/Telemetry.h>
 
 bool RageQuit = false;
 
@@ -38,8 +37,6 @@ DEFINE_HOOK(0x77786B, MainWindowProc_HandleRageQuit, 0x5)
 		}
 		else
 		{
-			Telemetry::OnGameLoopFinished();
-			Telemetry::OnProcessExit();
 			ExitProcess(0);
 		}
 	}
@@ -57,11 +54,7 @@ DEFINE_HOOK(0x623125, OwnerDrawLoop_HandleRageQuit, 0x5)
 DEFINE_HOOK(0x6BE091, WinMain_AfterGameLoop_HandleQuickExit, 0x6)
 {
 	if (Main::GetConfig()->QuickExit)
-	{
-		Telemetry::OnGameLoopFinished();
-		Telemetry::OnProcessExit();
 		ExitProcess(0);
-	}
 
 	return 0;
 }
@@ -69,11 +62,7 @@ DEFINE_HOOK(0x6BE091, WinMain_AfterGameLoop_HandleQuickExit, 0x6)
 DEFINE_HOOK(0x686570, DisconnectGracefully_HandleQuickExit, 0x5)
 {
 	if (Main::GetConfig()->QuickExit)
-	{
-		Telemetry::OnGameLoopFinished();
-		Telemetry::OnProcessExit();
 		ExitProcess(0);
-	}
 
 	return 0;
 }

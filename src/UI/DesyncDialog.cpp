@@ -25,7 +25,6 @@
 
 #include "DesyncDialog.h"
 #include "DesyncDialog.Resource.h"
-#include <Misc/Telemetry.h>
 
 #include <Ext/Session/Body.h>
 #include <Spawner/Spawner.h>
@@ -95,7 +94,6 @@
 #include <cstring>
 #include <windowsx.h>
 
-int DesyncDialogClass::TestAutoDecision = 0;
 
 
 DesyncDialogClass DesyncDialog;
@@ -370,15 +368,8 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 	ChatBacklog.clear();
 
 	Create_Dialog();
-	{
-		char note[64];
-		sprintf_s(note, "frame %d %s", Unsorted::CurrentFrame, IsHostDialog ? "host" : "client");
-		Telemetry::Note("desync_dialog", note);
-	}
 
 	DesyncDialogOutcomeType outcome;
-	const auto opened_at = std::chrono::steady_clock::now();
-	bool test_decided = false;
 
 	if (Window == nullptr) {
 
@@ -407,14 +398,6 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 
 		// A host-clocked game's host can go silent while the panels are open: the others take over.
 		V5HostClocked::TakeoverTick();
-
-		// NetStress (DesyncChoice): the game master decides by itself after 3 s, so automated runs can test each path.
-		if (TestAutoDecision != 0 && IsHostDialog && !test_decided
-			&& std::chrono::steady_clock::now() - opened_at > std::chrono::seconds(3)) {
-			Debug::Log("DesyncDialog: deciding %d by itself, for a test.\n", TestAutoDecision);
-			Decision = TestAutoDecision;
-			test_decided = true;
-		}
 
 		/**
 		 *  The game master chose to go back to a save.
@@ -516,11 +499,6 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 	MapClass::Instance.RedrawSidebar(2); // GScreenClass::Flag_To_Redraw @0x4F42F0: full redraw
 
 	Debug::Log("DesyncDialog: closed with outcome %d.\n", static_cast<int>(outcome));
-	{
-		char note[64];
-		sprintf_s(note, "outcome %d frame %d", static_cast<int>(outcome), Unsorted::CurrentFrame);
-		Telemetry::Note("desync_closed", note);
-	}
 	return outcome;
 }
 
@@ -1083,7 +1061,6 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 	}
 
 	Debug::Log("DesyncDialog: desync detected on frame %u.\n", current_frame);
-	Telemetry::OnDesync((int)current_frame, "lockstep", offending_event ? offending_event->HouseIndex : -1);
 	for (int i = 0; i < EventClass::DoList.Count; i++) {
 		const EventClass& event = EventClass::DoList[i];
 		if (event.Type == EventType::FrameInfo && event.Frame == current_frame && !event.IsExecuted) {

@@ -74,11 +74,6 @@ enum DesyncV5ActionType
 class DesyncDialogClass
 {
 public:
-	/**
-	 *  NetStress test hook: the button the game master presses by itself (0 = none).
-	 */
-	static int TestAutoDecision;
-
 	DesyncDialogClass() = default;
 	~DesyncDialogClass() = default;
 

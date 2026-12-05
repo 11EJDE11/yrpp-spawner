@@ -52,21 +52,6 @@ public:
 	// stream and game frame so all clients decide identically.
 	static bool AllowDescent;
 
-	// Test settings (shipped values 100, 0, 4): FromResponseTime picks the rung for
-	// response * ResponseScale / 100 + ResponseAdd, and rung 1 has Level1MaxAhead.
-	static int ResponseScale;
-	static int ResponseAdd;
-	static int Level1MaxAhead;
-
-	// The one-way rule (off at -1): an order queued at frame F must reach every player before
-	// they run F + MaxAhead. The players run in step, so that takes the one-way trip (half the
-	// response time), up to one send interval (FrameSendRate frames) and a margin, in tenths
-	// of a frame. The rung is the first whose MaxAhead covers that.
-	static int OneWayMarginX10;
-
-	// The level follows the fast delivery-delay measure alone, not the engine's slow average too.
-	static bool FastResponse;
-
 	static const int EvaluationIntervalFrames = 256;
 	static const int ChangeCooldownFrames = 256;
 	static const int GoodEvaluationsRequired = 3;

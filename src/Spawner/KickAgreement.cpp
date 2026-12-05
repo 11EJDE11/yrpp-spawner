@@ -70,8 +70,6 @@
 #include <cstring>
 #include <vector>
 
-void NetStress_WaitQuit(unsigned long waitedMs); // Misc/NetStress.cpp: a test option, nothing unless set
-bool NetStress_LeaveSilently();                   // Misc/NetStress.cpp: the control for the above
 
 namespace
 {
@@ -1173,10 +1171,6 @@ void KickAgreement::Update()
 		Remove_Everyone();
 	}
 
-	// Test only (NetStress WaitQuitMs): a player quitting from the wait dialog.
-	if (LastFrameTick != 0)
-		NetStress_WaitQuit(now - LastFrameTick);
-
 	// A player whose game crashed, once no other removal is open.
 	if (!Decision.Active && !VotedOut && Applicable())
 	{
@@ -1384,9 +1378,6 @@ void KickAgreement::On_Crash()
 
 void KickAgreement::On_Leave(int retcode)
 {
-	if (NetStress_LeaveSilently())
-		return;
-
 	char why[96];
 	sprintf_s(why, "Leaving from the wait for players (it returned %d)", retcode);
 	Ask_Own_Removal(why);

@@ -83,19 +83,6 @@ DEFINE_HOOK(0x6BD7C5, WinMain_SpawnerInit, 0x6)
 		// stalled pair could sit for up to 3 s more. Resend every 10 ticks instead; it is a few bytes.
 		Patch::Apply_TYPED<int>(0x648061, { 10 }); // Queue_AI_Multiplayer, Wait_For_Players resend_delta
 
-		// NetStress trials: another resend delta to compare with (vanilla's is 180). Set here, before the
-		// hardened build takes its checksum of the game's code, which a later patch would trip.
-		{
-			char path[MAX_PATH];
-			GetFullPathNameA("spawn.ini", MAX_PATH, path, nullptr);
-			const int resend = GetPrivateProfileIntA("NetStress", "FrameSyncResend", 0, path);
-			if (resend > 0)
-			{
-				Patch::Apply_TYPED<int>(0x648061, { resend });
-				Debug::Log("[NetStress] FRAMESYNC resend every %d ticks while waiting.\n", resend);
-			}
-		}
-
 		// Show GameMode in DiplomacyDialog in Skirmish
 		Patch::Apply_LJMP(0x658117, 0x658126); // RadarClass_DiplomacyDialog
 

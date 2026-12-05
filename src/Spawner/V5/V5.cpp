@@ -18,7 +18,6 @@
 */
 
 #include <Replay/ReplaySystem.h>
-#include <Misc/Telemetry.h>
 #include "V5Host.h"
 #include "V5.h"
 
@@ -554,7 +553,7 @@ namespace
 		{
 			char note[64];
 			sprintf_s(note, "frame %d pause closed %d", frame, g_pauseClosed);
-			Telemetry::Note("v5_split", note);
+			Debug::Log("[V5] %s: %s\n", "v5_split", note);
 		}
 
 		g_endReason = "split: out of sync, the others left";
@@ -601,7 +600,7 @@ namespace
 			char note[96];
 			sprintf_s(note, "frame %d pause %d survivors %08X at frame %d", frame, g_handledPauseId, survivors,
 				(int)Unsorted::CurrentFrame);
-			Telemetry::Note("v5_desync_pause", note);
+			Debug::Log("[V5] %s: %s\n", "v5_desync_pause", note);
 		}
 		DrainNetLog();
 
@@ -621,7 +620,7 @@ namespace
 			char note[96];
 			sprintf_s(note, "%s frame %d removed %08X%s", names[action], (int)Unsorted::CurrentFrame, removed,
 				V5HostClocked::IsSequencer() ? " sequencer" : "");
-			Telemetry::Note("v5_desync_outcome", note);
+			Debug::Log("[V5] %s: %s\n", "v5_desync_outcome", note);
 		}
 		Debug::Log("[V5] desync panel: %s (houses leaving the stream %08X)\n", names[action], removed);
 
@@ -781,7 +780,6 @@ namespace
 
 				if (g_desyncFrame < 0)
 					g_desyncFrame = frame;
-				Telemetry::OnDesync(frame, "v5", (int)mine);
 
 				if (!g_dumped)
 				{
@@ -915,7 +913,7 @@ namespace
 		if (g_endReason.empty())
 			g_endReason = Narrow(message.c_str());
 		Debug::Log("[V5] ending game: %ls\n", message.c_str());
-		Telemetry::Note("v5_fail", Narrow(message.c_str()).c_str());
+		Debug::Log("[V5] %s: %s\n", "v5_fail", Narrow(message.c_str()).c_str());
 		DrainNetLog();
 		SendStatisticsOnNetworkAbort();
 		if (box)
@@ -1351,7 +1349,7 @@ void V5::StopForReload()
 	{
 		char note[64];
 		sprintf_s(note, "frame %d host %d", frame, host);
-		Telemetry::Note("v5_stop_for_load", note);
+		Debug::Log("[V5] %s: %s\n", "v5_stop_for_load", note);
 	}
 
 	Active = false;
@@ -1391,7 +1389,7 @@ void V5::AfterReload()
 	if (!V5HostClocked::PrepareRestart(g_restartHost))
 	{
 		Debug::Log("[V5] the loaded game stays in the lockstep\n");
-		Telemetry::Note("v5_restart_failed", "the host's player is gone");
+		Debug::Log("[V5] %s: %s\n", "v5_restart_failed", "the host's player is gone");
 		return;
 	}
 
@@ -1401,17 +1399,16 @@ void V5::AfterReload()
 	if (!Active)
 	{
 		Debug::Log("[V5] couldn't start V5 again; the loaded game stays in the lockstep\n");
-		Telemetry::Note("v5_restart_failed", "the transport didn't start");
+		Debug::Log("[V5] %s: %s\n", "v5_restart_failed", "the transport didn't start");
 		return;
 	}
 
 	Debug::Log("[V5] loaded at frame %d: host-clocked again from frame %d with house %d sequencing\n", frame, start, g_restartHost);
 	char note[64];
 	sprintf_s(note, "loaded %d start %d host %d", frame, start, g_restartHost);
-	Telemetry::Note("v5_restart_scheduled", note);
+	Debug::Log("[V5] %s: %s\n", "v5_restart_scheduled", note);
 }
 
-int NetStress_SwitchHoldLate(); // Misc/NetStress.cpp: test only
 
 void V5::BeforeSwitch()
 {
@@ -1441,10 +1438,10 @@ void V5::BeforeSwitch()
 			StartFrame - frame, g_stretchOwedMs, rtt, cap);
 		char note[96];
 		sprintf_s(note, "frame %d stretch %.0f ms rtt %d", frame, g_stretchOwedMs, rtt);
-		Telemetry::Note("v5_smooth_switch", note);
+		Debug::Log("[V5] %s: %s\n", "v5_smooth_switch", note);
 	}
 
-	if (frame + Game::Network::MaxAhead + Game::Network::FrameSendRate + 1 - NetStress_SwitchHoldLate() < StartFrame)
+	if (frame + Game::Network::MaxAhead + Game::Network::FrameSendRate + 1 < StartFrame)
 		return;
 
 	auto& outList = EventClass::OutList;
@@ -1499,7 +1496,7 @@ void V5::QueueAI()
 		{
 			char note[64];
 			sprintf_s(note, "frame %d", frame);
-			Telemetry::Note("v5_resumed", note);
+			Debug::Log("[V5] %s: %s\n", "v5_resumed", note);
 		}
 	}
 
@@ -1555,7 +1552,7 @@ void V5::QueueAI()
 				{
 					char note[64];
 					sprintf_s(note, "frame %d waited %lu ms", frame, waited);
-					Telemetry::Note("v5_takeover_failed", note);
+					Debug::Log("[V5] %s: %s\n", "v5_takeover_failed", note);
 					FailGame(L"V5: lost connection to the server.");
 					return;
 				}
@@ -1732,7 +1729,7 @@ bool V5::OnCrash()
 	Active = false;
 	DrainNetLog();
 	Debug::Log("[V5] this game crashed at frame %d; telling the others\n", (int)Unsorted::CurrentFrame);
-	Telemetry::Note("v5_crashed", "");
+	Debug::Log("[V5] %s: %s\n", "v5_crashed", "");
 	V5Net::Stop(ByeCrashed);
 	if (V5HostClocked::Enabled)
 		V5HostClocked::StopAfterCrash();

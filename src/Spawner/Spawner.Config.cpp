@@ -102,11 +102,6 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		MaxAhead         = pINI->ReadInteger(pSettingsSection, "MaxAhead", MaxAhead);
 		PreCalcMaxAhead  = pINI->ReadInteger(pSettingsSection, "PreCalcMaxAhead", PreCalcMaxAhead);
 		MaxLatencyLevel  = (byte)pINI->ReadInteger(pSettingsSection, "MaxLatencyLevel", (int)MaxLatencyLevel);
-		LatencyScale     = pINI->ReadInteger(pSettingsSection, "LatencyScale", LatencyScale);
-		LatencyAdd       = pINI->ReadInteger(pSettingsSection, "LatencyAdd", LatencyAdd);
-		Level1MaxAhead   = pINI->ReadInteger(pSettingsSection, "LatencyLevel1MaxAhead", Level1MaxAhead);
-		LatencyOneWayMargin = pINI->ReadInteger(pSettingsSection, "LatencyOneWayMargin", LatencyOneWayMargin);
-		LatencyFastResponse = pINI->ReadBool(pSettingsSection, "LatencyFastResponse", LatencyFastResponse);
 		FrameAwareGate   = pINI->ReadBool(pSettingsSection, "FrameAwareGate", FrameAwareGate);
 		FastRetransmit   = pINI->ReadBool(pSettingsSection, "FastRetransmit", FastRetransmit);
 		RetransmitBackoff = pINI->ReadBool(pSettingsSection, "RetransmitBackoff", RetransmitBackoff);

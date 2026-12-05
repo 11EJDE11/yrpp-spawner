@@ -157,11 +157,6 @@ public:
 	byte MaxLatencyLevel;
 	// Test: how the measured response time picks a latency rung (percent, extra frames), and the
 	// lowest rung's MaxAhead. Defaults keep the shipped behaviour.
-	int LatencyScale;
-	int LatencyAdd;
-	int Level1MaxAhead;
-	int LatencyOneWayMargin;
-	bool LatencyFastResponse;
 	bool FrameAwareGate;
 	bool FastRetransmit;
 	bool RetransmitBackoff;
@@ -306,11 +301,6 @@ public:
 		, MaxAhead { -1 }
 		, PreCalcMaxAhead { 0 }
 		, MaxLatencyLevel { 0xFF }
-		, LatencyScale { 100 }
-		, LatencyAdd { 0 }
-		, Level1MaxAhead { 4 }
-		, LatencyOneWayMargin { -1 }
-		, LatencyFastResponse { false }
 		, FrameAwareGate { true }
 		, FastRetransmit { true }
 		, RetransmitBackoff { true }

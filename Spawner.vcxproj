@@ -56,8 +56,6 @@
     <ClCompile Include="$(ThisDir)\src\Misc\GameSpeed.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\InGameChat.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\MPDebug.cpp" />
-    <ClCompile Include="$(ThisDir)\src\Misc\NetStress.cpp" />
-    <ClCompile Include="$(ThisDir)\src\Misc\Telemetry.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\NoCD.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.SelectionInfo.cpp" />
@@ -131,7 +129,6 @@
     <ClCompile Include="$(ThisDir)\src\Spawner\MPStatsFix.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\FastRetransmit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\NetDiagnostics.cpp" />
-    <ClCompile Include="$(ThisDir)\src\Spawner\FaultInject.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\NetHack.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PacketRedundancy.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PacketBundling.cpp" />

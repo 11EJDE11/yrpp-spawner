@@ -30,7 +30,6 @@
 #include <Replay/ReplaySeek.h>
 #include <Replay/ReplayControls.h>
 
-void NetStress_RenderBusy(); // Misc/NetStress.cpp: a test option, nothing unless set
 
 bool RenderSkip::Enabled = true;
 int  RenderSkip::MinProcessMs = 20;
@@ -300,7 +299,6 @@ DEFINE_HOOK(0x55D8F2, MainLoop_Render_RenderSkip, 0x5)
 			&& QueryPerformanceCounter(&before);
 
 		screen->Render();
-		NetStress_RenderBusy();
 
 		if (timed && QueryPerformanceCounter(&after))
 		{

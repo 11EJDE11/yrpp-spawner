@@ -30,7 +30,6 @@
 #include <Spawner/GlobalPacketExt.h>
 #include "V5Relay.h"
 #include <Ext/Event/Body.h>
-#include <Misc/Telemetry.h>
 #include <Utilities/Debug.h>
 
 #include <HouseClass.h>
@@ -1569,7 +1568,7 @@ namespace
 		va_start(args, fmt);
 		vsnprintf(buf, sizeof(buf), fmt, args);
 		va_end(args);
-		Telemetry::Note(kind, buf);
+		Debug::Log("[V5] %s: %s\n", kind, buf);
 	}
 
 	std::string HouseName(int house)
