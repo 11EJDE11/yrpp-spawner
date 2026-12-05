@@ -54,10 +54,7 @@ void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 #include <SelfCRC.h>
 // Private/EventVerification.cpp checks every unpacked event's house against the player the
 // packet came from. V5 unpacks outside Process_Receive_Packet, so it must set that itself.
-namespace NetworkEventsTemp
-{
-	extern int CurrentPacketPlayerId;
-}
+void EventVerification_SetPacketSender(int house);
 #endif
 
 bool V5::Enabled = false;
@@ -455,7 +452,7 @@ namespace
 		std::memcpy(&buf[HeaderSize], blob.data(), blob.size());
 
 #ifdef IS_HARDENED_VER
-		NetworkEventsTemp::CurrentPacketPlayerId = house;
+		EventVerification_SetPacketSender(house);
 #endif
 
 		auto& doList = DoListRaw();
