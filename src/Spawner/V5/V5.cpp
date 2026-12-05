@@ -92,6 +92,11 @@ namespace
 
 	RawQueue& DoListRaw() { return *reinterpret_cast<RawQueue*>(0x8B41F8); }
 	constexpr int DoListMask = 0x3FFF;
+	// Room kept in the DoList (16384 events) while unpacking frames ahead of the game, more than any one
+	// frame can hold: a full DoList drops events, and the player that dropped them desyncs (tun53: a
+	// player 734 frames behind after a takeover unpacked them all).
+	constexpr int DoListReserve = 2048;
+	bool DoListNearlyFull() { return DoListRaw().Count > DoListMask + 1 - DoListReserve; }
 
 	EventClass* DoListEntry(int index)
 	{
@@ -424,6 +429,14 @@ namespace
 			doList.Count = savedCount;
 			doList.Tail = savedTail;
 
+			if ((packed <= 0 || size <= HeaderSize) && DoListNearlyFull())
+			{
+				// The codec queues what it packs into this DoList first: there is no room until the game
+				// has run some of what it holds. The orders go out next frame.
+				Debug::Log("[V5] DoList nearly full (%d): %d orders wait a frame\n", DoListRaw().Count, EventClass::OutList.Count);
+				break;
+			}
+
 			if (packed <= 0 || size <= HeaderSize)
 			{
 				Debug::Log("[V5] packer produced nothing (size %d, packed %d, outlist %d) - dropping %d events\n",
@@ -498,6 +511,9 @@ namespace
 
 			g_lastInjected = frame.Number;
 			if (frame.Number >= upTo)
+				break;
+			// Every frame up to the one the game runs next is in; the rest wait until there's room.
+			if (frame.Number >= (int)Unsorted::CurrentFrame && DoListNearlyFull())
 				break;
 		}
 	}
