@@ -146,6 +146,12 @@ namespace
 	int g_logicX10 = 0;
 	int g_renderX10 = 0;
 	uint8_t g_upFlags = 0;
+	// While the unacknowledged commands don't fit one UP: the last one an earlier UP carried (0 otherwise),
+	// when UPs last started again from the oldest, and when the sequencer last acknowledged one.
+	constexpr uint8_t UpFlagContinuing = 0x08; // this UP's commands go on from an earlier UP's, not the oldest
+	uint32_t g_upSentThrough = 0;
+	DWORD g_upSentThroughSince = 0;
+	DWORD g_cmdAckAt = 0;
 	constexpr uint8_t UpFlagPanelOpenBit = 0x04; // V5Host UpFlagPanelOpen
 	DWORD g_lastUpAt = 0;
 	DWORD g_lastHelloAt = 0;
@@ -302,17 +308,46 @@ namespace
 		w.U16((uint16_t)std::clamp(g_behind, 0, 65535));
 		w.U16((uint16_t)std::clamp(g_logicX10, 0, 65535));
 		w.U16((uint16_t)std::clamp(g_renderX10, 0, 65535));
+		const int flagsAt = w.len;
 		w.U8(g_upFlags);
 
 		// Every unacknowledged command, oldest first, as many as fit. Leave room for CRCs.
+		// When they don't all fit (many orders on a long round trip), repeating the oldest would give the
+		// sequencer one datagram of new orders a round trip (fix59: 5 s delays on a 300 ms relay). Then each
+		// UP goes on from the commands the earlier ones carried, flagged so the sequencer doesn't take the
+		// gap a lost UP leaves for orders taken before, and starts again from the oldest if no command has
+		// been acknowledged for a round trip and a half.
 		const int crcRoom = 4 + 1 + 4 * 8;
-		const uint32_t first = g_unacked.empty() ? g_nextCmdSeq : g_unacked.front().first;
+		uint32_t first = g_unacked.empty() ? g_nextCmdSeq : g_unacked.front().first;
+		int unackedBytes = 0;
+		for (auto& [seq, blob] : g_unacked)
+			unackedBytes += 2 + (int)blob.size();
+		const bool overflow = g_unacked.size() > 255 || !w.Fits(4 + 1 + unackedBytes + crcRoom);
+		bool continuing = false;
+		if (overflow)
+		{
+			const DWORD rttMs = (DWORD)std::max(g_rttMs, 50);
+			const DWORD progress = (int)(g_cmdAckAt - g_upSentThroughSince) > 0 ? g_cmdAckAt : g_upSentThroughSince;
+			if (g_upSentThrough >= first && now - progress < rttMs * 3 / 2 + 50)
+			{
+				first = g_upSentThrough + 1;
+				continuing = true;
+			}
+			else
+			{
+				g_upSentThroughSince = now;
+			}
+		}
+		if (continuing)
+			buf[flagsAt] = (uint8_t)(g_upFlags | UpFlagContinuing);
 		w.U32(first);
 		const int countAt = w.len;
 		w.U8(0);
 		uint8_t count = 0;
 		for (auto& [seq, blob] : g_unacked)
 		{
+			if (seq < first)
+				continue;
 			if (count == 255 || !w.Fits(2 + (int)blob.size() + crcRoom))
 				break;
 			w.U16((uint16_t)blob.size());
@@ -320,6 +355,10 @@ namespace
 			++count;
 		}
 		buf[countAt] = count;
+		if (!overflow)
+			g_upSentThrough = 0;
+		else if (count > 0)
+			g_upSentThrough = first + count - 1;
 
 		// Recent CRCs, repeated in every datagram so a lost one is covered by the next.
 		if (!g_crcs.empty())
@@ -440,6 +479,7 @@ namespace
 			g_ackedOpen.push_back(std::move(g_unacked.front()));
 			g_unacked.pop_front();
 			++g_commandsAcked;
+			g_cmdAckAt = now;
 		}
 
 		const bool usable = coverFrom <= g_closedThrough;
@@ -624,6 +664,9 @@ namespace
 		g_logicX10 = 0;
 		g_renderX10 = 0;
 		g_upFlags = 0;
+		g_upSentThrough = 0;
+		g_upSentThroughSince = 0;
+		g_cmdAckAt = 0;
 		g_lastUpAt = 0;
 		g_lastHelloAt = 0;
 		g_upSent = 0;
@@ -897,6 +940,7 @@ void V5Net::RejoinAfterTakeover(SendFn send, bool fresh)
 	for (auto it = g_ackedOpen.rbegin(); it != g_ackedOpen.rend(); ++it)
 		g_unacked.push_front(std::move(*it));
 	g_ackedOpen.clear();
+	g_upSentThrough = 0; // the next sequencer is sent the oldest first
 
 	g_highestDownSeq = 0;
 	g_lastServerTime = 0;

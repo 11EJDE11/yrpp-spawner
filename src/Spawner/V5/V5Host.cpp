@@ -65,6 +65,7 @@ namespace
 	constexpr uint8_t UpFlagCatchingUp = 0x01;
 	constexpr uint8_t UpFlagStalled = 0x02;
 	constexpr uint8_t UpFlagPanelOpen = 0x04;
+	constexpr uint8_t UpFlagContinuing = 0x08; // the UP's commands go on from an earlier UP's, not the oldest
 	// However long a panel is open, the game master decides; past this the sequencer does.
 	constexpr int DesyncPanelMaxSeconds = 900;
 
@@ -985,7 +986,8 @@ namespace
 		// The client's oldest order it hasn't had acknowledged is past the next this sequencer expects:
 		// the ones between were acknowledged by a sequencer before it, and the client doesn't have them
 		// any more. Waiting for them would take nothing from it ever again.
-		if (r.ok && firstSeq > slot.NextCmdSeq)
+		// (Not when the UP goes on from an earlier one: a gap there is a lost UP, sent again in a moment.)
+		if (r.ok && firstSeq > slot.NextCmdSeq && !(flags & UpFlagContinuing))
 		{
 			LogF("House %d's orders go on from #%u, not #%u: the ones between were taken before", slot.House, firstSeq, slot.NextCmdSeq);
 			slot.NextCmdSeq = firstSeq;
