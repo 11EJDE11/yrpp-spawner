@@ -79,7 +79,11 @@ namespace NetStress
 		wchar_t WaitQuitName[32];
 		bool WaitQuitSilent; // the control: the quitter leaves without a word, as before
 		int SwitchHoldLate; // V5's hold before a switch from the lockstep starts this many frames late
+		bool LeaveDestruct; // the leaver quits as the in-game menu does: DESTRUCT, then EXIT
+		int SaveFrame;      // SaveName saves the game, as the in-game menu's Save does (a SAVEGAME event)
+		wchar_t SaveName[32];
 	} Config;
+	bool SaveSent = false;
 
 	std::mt19937 Generator;
 	int LastFrame = -1;
@@ -120,6 +124,12 @@ namespace NetStress
 		// SwitchHoldLate=N: orders go out through the lockstep for N frames past where V5 starts holding
 		// them, so some are scheduled past the switch (what a MaxAhead rise just before it does).
 		Config.SwitchHoldLate = GetPrivateProfileIntA("NetStress", "SwitchHoldLate", 0, path);
+		// LeaveDestruct=1: the leaver sends DESTRUCT before its EXIT, as quitting from the in-game menu does.
+		Config.LeaveDestruct = GetPrivateProfileIntA("NetStress", "LeaveDestruct", 0, path) != 0;
+		// SaveFrame=F, SaveName=N: player N saves the game at frame F, as the in-game menu's Save does.
+		Config.SaveFrame = GetPrivateProfileIntA("NetStress", "SaveFrame", 0, path);
+		GetPrivateProfileStringW(L"NetStress", L"SaveName", L"", Config.SaveName, (DWORD)std::size(Config.SaveName),
+			std::wstring(path, path + strlen(path)).c_str());
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
 		Config.DesyncHouse = GetPrivateProfileIntA("NetStress", "DesyncHouse", 0, path);
 		// Once by default, as a one-off fault would; every time the frame comes round (after a load) with this.
@@ -332,6 +342,14 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 	const bool leaving = Config.LeaveFrame > 0 && frame >= Config.LeaveFrame && Config.LeaveName[0]
 		&& _wcsicmp(pPlayer->UIName, Config.LeaveName) == 0;
 
+	if (Config.SaveFrame > 0 && frame >= Config.SaveFrame && !SaveSent && Config.SaveName[0]
+		&& _wcsicmp(pPlayer->UIName, Config.SaveName) == 0)
+	{
+		SaveSent = true;
+		Debug::Log("[NetStress] Saving the game at frame %d, as the in-game menu does.\n", frame);
+		EventClass::OutList.Add(EventClass(pPlayer->ArrayIndex, EventType::SaveGame));
+	}
+
 	if ((Config.EndFrame > 0 && frame >= Config.EndFrame) || leaving)
 	{
 		if (!ExitSent)
@@ -339,6 +357,8 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 			ExitSent = true;
 			Debug::Log("[NetStress] %d orders in %d bursts. Exiting at frame %d. ms=%lu\n", OrdersSent, BurstsSent, frame, timeGetTime());
 			NetDiagnostics::LogSummary("final");
+			if (leaving && Config.LeaveDestruct)
+				EventClass::OutList.Add(EventClass(pPlayer->ArrayIndex, EventType::Destruct));
 			EventClass::OutList.Add(EventClass(pPlayer->ArrayIndex, EventType::Exit));
 		}
 
