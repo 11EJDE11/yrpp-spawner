@@ -1178,7 +1178,7 @@ void KickAgreement::Update()
 		NetStress_WaitQuit(now - LastFrameTick);
 
 	// A player whose game crashed, once no other removal is open.
-	if (!Decision.Active && !VotedOutLogged && Applicable())
+	if (!Decision.Active && !VotedOut && Applicable())
 	{
 		for (int house = 0; house < MaxPlayers; house++)
 		{
