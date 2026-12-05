@@ -113,7 +113,7 @@ DEFINE_HOOK(0x48DAA3, NetworkCallBack_ProgressNeverBack, 0x6)
 	enum { Skip = 0x48DAD3 };
 
 	GET(int, index, ESI);
-	const int percent = *reinterpret_cast<const int*>(0xA8D667);
+	const int percent = static_cast<int>(SessionClass::GlobalReceivePacket.Chat.ID);
 
 	auto& screen = ProgressScreenClass::Instance;
 	const double scale = *reinterpret_cast<const double*>(reinterpret_cast<const char*>(&screen) + 0x48);

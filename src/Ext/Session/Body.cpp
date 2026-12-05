@@ -186,15 +186,12 @@ DEFINE_FUNCTION_JUMP(LJMP, 0x697E70, SessionClass_Am_I_Master)
 
 int SessionExt::Sender_House(const IPXAddressClass& address)
 {
-	// IPXAddressClass::operator==, as Network_Call_Back matches a sign-off to its sender (0x48D84C).
-	using SameFn = bool(__fastcall*)(const IPXAddressClass* self, void* edx, const IPXAddressClass* other);
-	const auto same = reinterpret_cast<SameFn>(0x53EE70);
-
 	auto& ipx = IPXManagerClass::Instance;
 	for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 	{
 		const IPXConnClass* const connection = ipx.Connection[i];
-		if (connection != nullptr && same(&address, nullptr, &connection->Address))
+		// IPXAddressClass::operator==, as Network_Call_Back matches a sign-off to its sender (0x48D84C).
+		if (connection != nullptr && address == connection->Address)
 			return connection->ID;
 	}
 

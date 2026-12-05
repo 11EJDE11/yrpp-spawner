@@ -431,16 +431,11 @@ namespace ReplaySystem
 				DSurface::Temp = DSurface::Hidden;
 			}
 
-			void __fastcall EBolt_Draw_All()
-			{ JMP_STD(0x4C2830); }
-
-			// The sidebar's money counter rolls towards the current player's money a step at a time
-			// (CreditClass::AI, 0x4A2600; the counter is TabClass + 0x551C). Forced, it shows it at once,
-			// rather than counting from whatever it showed before the load.
+			// The sidebar's money counter rolls towards the current player's money a step at a time.
+			// Forced, it shows it at once, rather than counting from whatever it showed before the load.
 			void SnapCreditsCounter()
 			{
-				using CreditAI = void(__thiscall*)(void*, bool);
-				reinterpret_cast<CreditAI>(0x4A2600)(reinterpret_cast<char*>(&MouseClass::Instance) + 0x551C, true);
+				TabClass::Instance.TabData.AI(true);
 			}
 
 			// Tesla bolts and desolator beams are not simulation objects: each ages and is deleted only
@@ -456,7 +451,7 @@ namespace ReplaySystem
 				for (auto const pBolt : EBolt::Array)
 					pBolt->Lifetime = 0;
 
-				EBolt_Draw_All();
+				EBolt::DrawAll();
 
 				// Beams have no extension. Their owners are left alone: after a load they no longer
 				// exist, and TechnoClass::FiringRadBeam is only ever compared against a live beam.
@@ -498,30 +493,6 @@ namespace ReplaySystem
 				std::memset(EventClass::MegaMissionTargets, 0,
 					sizeof(EventClass::MegaMissionTargets));
 			}
-
-			// Game functions YRpp has no wrappers for. The game only ever calls them for the local player.
-			class SidebarAccess final : public SidebarClass
-			{
-			public:
-				// SidebarClass::Factory_Link; Ares redirects it into its own cameo lists.
-				bool LinkFactory(FactoryClass* pFactory, AbstractType type, int index)
-					{ JMP_THIS(0x6A6140); }
-			};
-
-			struct StripAccess final : public StripClass
-			{
-				// StripClass::Recalc, which Ares replaces: drops cameos the current player cannot build.
-				bool Recalc()
-					{ JMP_THIS(0x6AA600); }
-			};
-
-			class BuildingAccess final : public BuildingClass
-			{
-			public:
-				// Adds the cameos this building enables, when it belongs to the current player.
-				void UpdateBuildables()
-					{ JMP_THIS(0x4456D0); }
-			};
 
 			static_assert(sizeof(BuildType) == 0x34);
 			static_assert(offsetof(BuildType, unknown_10) == 0x10);
@@ -575,15 +546,18 @@ namespace ReplaySystem
 				if (!pPlayer)
 					return;
 
-				auto& sidebar = static_cast<SidebarAccess&>(SidebarClass::Instance);
+				// The game only ever calls Recalc, Update_Buildables and Factory_Link for the local player.
+				// Ares replaces Recalc and redirects Factory_Link into its own cameo lists.
+				auto& sidebar = SidebarClass::Instance;
 
 				for (auto& strip : sidebar.Tabs)
-					static_cast<StripAccess&>(strip).Recalc();
+					strip.Recalc();
 
+				// Update_Buildables adds the cameos each of the player's buildings enables.
 				for (auto const pBuilding : BuildingClass::Array)
 				{
 					if (pBuilding->Owner == pPlayer)
-						static_cast<BuildingAccess*>(pBuilding)->UpdateBuildables();
+						pBuilding->BuildingClass::UpdateConstructionOptions();
 				}
 
 				for (int i = 0; i < pPlayer->Supers.Count; ++i)
@@ -600,7 +574,7 @@ namespace ReplaySystem
 					for (int i = 0; i < types.Count; ++i)
 					{
 						auto const pType = types.Items[i];
-						sidebar.LinkFactory(pPlayer->GetFactoryProducing(pType), pType->WhatAmI(), i);
+						sidebar.FactoryLink(pPlayer->GetFactoryProducing(pType), pType->WhatAmI(), i);
 					}
 				};
 				relink(BuildingTypeClass::Array);

@@ -301,8 +301,7 @@ DEFINE_HOOK(0x56730E, MapClass_ClipMap_KeepIsInPlayfield, 0x6)
 // Recompute cell passability after the map has been reconstructed.
 void CheckCellPassability(CellClass* pCell)
 {
-	using CheckPassability = void(__thiscall*)(CellClass*);
-	reinterpret_cast<CheckPassability>(0x483C80)(pCell);
+	pCell->CheckPassability();
 }
 
 void RecomputeAllCellPassability()

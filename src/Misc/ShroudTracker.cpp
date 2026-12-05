@@ -68,6 +68,7 @@
 #include <ScenarioClass.h>
 #include <SuperClass.h>
 #include <SessionClass.h>
+#include <TacticalClass.h>
 #include <TechnoClass.h>
 #include <TechnoTypeClass.h>
 #include <Unsorted.h>
@@ -105,10 +106,6 @@ namespace
 
 	constexpr int CellCount = MapClass::MaxCells;
 
-	// The game's TacticalClass::AdjustForZ, rounded through the x87 unit as the reveals and gaps use it.
-	int __fastcall GameAdjustForZ(int height)
-		JMP_STD(0x6D20E0);
-
 	CellStruct Add(CellStruct a, CellStruct b)
 	{
 		return { static_cast<short>(a.X + b.X), static_cast<short>(a.Y + b.Y) };
@@ -123,15 +120,6 @@ namespace
 	{
 		return cell.X + (cell.Y << 9);
 	}
-
-	// Shroud shape frame for each combination of covered neighbours (0x7F4194).
-	const signed char* const ShadowFrames = reinterpret_cast<const signed char*>(0x7F4194);
-
-	constexpr struct { short X, Y; int Bit; } Neighbours[] = {
-		{ -1, -1, 0x40 }, { 0, -1, 0x80 }, { 1, -1, 0x01 },
-		{ -1, 0, 0x20 }, { 1, 0, 0x02 },
-		{ -1, 1, 0x10 }, { 0, 1, 0x08 }, { 1, 1, 0x04 },
-	};
 
 	// CellSpreadEnumerator's order, ring by ring, as Perf.MapRevealer builds it: a reveal's cells are
 	// taken in this order, which matters because a cell's CenterRevealed depends on its neighbours.
@@ -361,13 +349,13 @@ namespace
 			return (centre & covered) ? -1 : -2;
 
 		int mask = 0;
-		for (auto const& neighbour : Neighbours)
+		for (auto const& neighbour : TacticalClass::ShadowNeighbours)
 		{
 			if (!(read(CellStruct { static_cast<short>(cell.X + neighbour.X), static_cast<short>(cell.Y + neighbour.Y) }) & seen))
 				mask |= neighbour.Bit;
 		}
 
-		return ShadowFrames[mask];
+		return TacticalClass::ShadowFrames[mask];
 	}
 
 	int ShroudShadow(const Viewer& viewer, CellStruct cell)
@@ -468,7 +456,7 @@ namespace
 			return;
 
 		auto& map = MapClass::Instance;
-		const int adjust = (GameAdjustForZ(coords.Z) / -30) << 8;
+		const int adjust = (TacticalClass::ZDepthAdjustForHeight(coords.Z) / -30) << 8;
 		const CellStruct baseCell = CellClass::Coord2Cell(coords + CoordStruct { adjust, adjust, 0 });
 		const CellStruct cellOffset = Sub(Sub(baseCell, CellClass::Coord2Cell(coords)), CellStruct { 2, 2 });
 		const int width = map.MapRect.Width;
@@ -567,7 +555,7 @@ namespace
 	void ForEachGapCell(TechnoClass* pTechno, Viewer& viewer, Each each)
 	{
 		const CoordStruct coords = pTechno->Location;
-		const int adjust = (GameAdjustForZ(coords.Z) / -30) << 8;
+		const int adjust = (TacticalClass::ZDepthAdjustForHeight(coords.Z) / -30) << 8;
 		const int centreX = (coords.X + adjust) / 256;
 		const int centreY = (coords.Y + adjust) / 256;
 		const int radius = pTechno->GapRadius;

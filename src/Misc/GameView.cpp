@@ -24,16 +24,15 @@
 #include <Memory.h>
 #include <SessionClass.h>
 #include <Surface.h>
+#include <Unsorted.h>
 #include <TacticalClass.h>
 
 namespace GameView
 {
 	DSurface* CreateSurface(int width, int height)
 	{
-		const bool systemMemory = *reinterpret_cast<int*>(0x840A6C) == 0; // VideoBackBufferAllowed
-		void* const pMemory = YRMemory::Allocate(0x24);
-		auto const pSurface = reinterpret_cast<DSurface*(__thiscall*)(void*, int, int, bool, bool)>(0x4BA5A0)(
-			pMemory, width, height, systemMemory, true);
+		static_assert(sizeof(DSurface) == 0x24);
+		auto const pSurface = GameCreate<DSurface>(width, height, Game::bVideoBackBuffer == 0, true);
 		pSurface->Fill(0);
 		return pSurface;
 	}
@@ -52,25 +51,23 @@ namespace GameView
 	{
 		if (auto& pZ = ZBuffer::Instance)
 		{
-			reinterpret_cast<void(__thiscall*)(ZBuffer*)>(0x7BCAE0)(pZ);
+			pZ->ReleaseSurface();
 			YRMemory::Deallocate(pZ);
 			pZ = nullptr;
 		}
 
-		void* const pZMemory = YRMemory::Allocate(0x30);
-		ZBuffer::Instance = reinterpret_cast<ZBuffer*(__thiscall*)(void*, RectangleStruct)>(0x7BC970)(pZMemory, view);
+		static_assert(sizeof(ZBuffer) == 0x30 && sizeof(ABuffer) == 0x30);
+		ZBuffer::Instance = GameCreate<ZBuffer>(view);
 		ZBuffer::Instance->MaxValue = 0x8000;
 
 		if (auto& pA = ABuffer::Instance)
 		{
-			reinterpret_cast<void(__thiscall*)(ABuffer*)>(0x410E50)(pA);
+			pA->ReleaseSurface();
 			YRMemory::Deallocate(pA);
 			pA = nullptr;
 		}
 
-		void* const pAMemory = YRMemory::Allocate(0x30);
-		ABuffer::Instance = reinterpret_cast<ABuffer*(__thiscall*)(void*, int, int, int, int)>(0x410CE0)(
-			pAMemory, view.X, view.Y, view.Width, view.Height);
+		ABuffer::Instance = GameCreate<ABuffer>(view);
 	}
 
 	bool IsObserving()

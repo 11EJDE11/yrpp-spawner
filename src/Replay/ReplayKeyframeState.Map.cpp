@@ -407,8 +407,7 @@ namespace ReplaySystem::KeyframeState::Detail
 			SubzoneEntryCount(level) = static_cast<DWORD>(snapshot.EntryCounts[level]);
 		}
 
-		using ResetSubzoneTables = void(__thiscall*)(AStarClass*);
-		reinterpret_cast<ResetSubzoneTables>(0x42C1C0)(&AStarClass::Instance);
+		AStarClass::Instance.ResetSubzoneTables();
 
 		Debug::Log("[Replay] Keyframe %d restored the complete subzone graph: %d entries differed "
 			"among %d; %d directed connections restored.\n",

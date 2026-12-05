@@ -661,8 +661,6 @@ DEFINE_HOOK(0x508F2F, HouseClass_UpdateRadar_ReplaySpectator, 0x5)
 // and it has nothing to sell or repair. Spectator playback keeps the sidebar that way.
 namespace
 {
-	ShapeButtonClass& SellButton() { return *reinterpret_cast<ShapeButtonClass*>(0xB07DF8); }
-	ShapeButtonClass& RepairButton() { return *reinterpret_cast<ShapeButtonClass*>(0xB0B3A0); }
 
 	void KeepSpectatorButtonsDisabled()
 	{
@@ -676,7 +674,7 @@ namespace
 				tab.Disable();
 		}
 
-		for (auto pButton : { &SellButton(), &RepairButton() })
+		for (auto pButton : { &SidebarClass::SellButton, &SidebarClass::ToggleRepairButton })
 		{
 			if (!pButton->Disabled)
 				pButton->Disable();
@@ -799,8 +797,8 @@ DEFINE_HOOK(0x5BDF13, MouseClass_AI_ReplayOverlayInput, 0x8)
 			GET(TabClass*, pThis, ESI);
 			GET_STACK(Point2D*, pPosition, 0x24);
 
-			int noKey = 0; // KN_NONE
-			reinterpret_cast<void(__thiscall*)(TabClass*, int*, Point2D*)>(0x6D0680)(pThis, &noKey, pPosition); // TabClass::AI
+			const int noKey = 0; // KN_NONE
+			pThis->TabClass::Update(noKey, *pPosition);
 			return SkipInputChain;
 		}
 	}

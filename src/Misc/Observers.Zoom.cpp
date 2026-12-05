@@ -49,7 +49,10 @@
 #include <GScreenClass.h>
 #include <MapClass.h>
 #include <MessageListClass.h>
+#include <CommandClass.h>
+#include <RadarClass.h>
 #include <SessionClass.h>
+#include <SuperClass.h>
 #include <Surface.h>
 #include <TacticalClass.h>
 #include <WWMouseClass.h>
@@ -98,9 +101,9 @@ namespace ObserverZoom
 		struct TimerCall
 		{
 			int Index;
-			void* Scheme;
+			ColorScheme* Scheme;
 			int Interval;
-			const void* Text;
+			const wchar_t* Text;
 			void* BlinkTimer;
 			bool* Blink;
 		};
@@ -182,7 +185,7 @@ namespace ObserverZoom
 			if (auto const pTactical = TacticalClass::Instance)
 			{
 				RectangleStruct copy = view;
-				reinterpret_cast<void(__thiscall*)(TacticalClass*, RectangleStruct*)>(0x6D5F60)(pTactical, &copy);
+				pTactical->SetViewDimensions(&copy);
 				GameView::ResizeBuffers(view);
 			}
 
@@ -194,7 +197,7 @@ namespace ObserverZoom
 		// the size of the game's view bounds; true if it moved.
 		bool ClampToMap(Point2D& centre)
 		{
-			return reinterpret_cast<bool(__thiscall*)(TacticalClass*, Point2D*)>(0x6D8640)(TacticalClass::Instance, &centre);
+			return TacticalClass::Instance->ConvertXY(&centre);
 		}
 
 		// The same for a view of another size, keeping the centre's fraction of a pixel where not clamped.
@@ -842,7 +845,7 @@ namespace ObserverZoom
 		// 0x4F451B), zoomed or not.
 		void RenderBattlefield(GScreenClass* pScreen, bool draw, bool complete)
 		{
-			if (reinterpret_cast<bool(*)()>(0x53BAE0)()) // IonStormClass::ChronoScreenEffect::Is_Active2
+			if (ChronoScreenEffect::Active()) // the game checks Is_Active2 (0x53BAE0), the same code
 				return;
 
 			Update();
@@ -903,8 +906,7 @@ namespace ObserverZoom
 
 			for (const auto& timer : Timers)
 			{
-				reinterpret_cast<void(__fastcall*)(int, void*, int, const void*, void*, bool*)>(0x6D4B50)(
-					timer.Index, timer.Scheme, timer.Interval, timer.Text, timer.BlinkTimer, timer.Blink);
+				TacticalClass::DrawTimer(timer.Index, timer.Scheme, timer.Interval, timer.Text, timer.BlinkTimer, timer.Blink);
 			}
 			Timers.clear();
 
@@ -1025,9 +1027,9 @@ DEFINE_HOOK(0x6D4B50, PrintTimerOnTactical_ObserverZoom, 0x6)
 		return 0;
 
 	GET(int, index, ECX);
-	GET(void*, pScheme, EDX);
+	GET(ColorScheme*, pScheme, EDX);
 	GET_STACK(int, interval, 0x4);
-	GET_STACK(const void*, pText, 0x8);
+	GET_STACK(const wchar_t*, pText, 0x8);
 	GET_STACK(void*, pBlinkTimer, 0xC);
 	GET_STACK(bool*, pBlink, 0x10);
 
@@ -1055,13 +1057,12 @@ DEFINE_HOOK(0x4F459D, GScreenClass_Render_ObserverZoomEnd, 0x6)
 // a relative call it took the place of.
 DEFINE_HOOK(0x653374, RadarClass_DrawIt_ObserverZoom, 0x5)
 {
-	GET(void*, pRadar, ESI);
-	auto const renderRadar = reinterpret_cast<bool(__thiscall*)(void*)>(0x656EC0);
+	GET(RadarClass*, pRadar, ESI);
 
 	auto const pTactical = TacticalClass::Instance;
 	if (!Active || !pTactical)
 	{
-		renderRadar(pRadar);
+		pRadar->RenderRadar();
 		return 0x653379;
 	}
 
@@ -1078,7 +1079,7 @@ DEFINE_HOOK(0x653374, RadarClass_DrawIt_ObserverZoom, 0x5)
 	position.X += static_cast<int>(std::lround(CropX - View.X));
 	position.Y += static_cast<int>(std::lround(CropY - View.Y));
 
-	renderRadar(pRadar);
+	pRadar->RenderRadar();
 
 	bounds = savedBounds;
 	position = savedPosition;
@@ -1094,11 +1095,11 @@ DEFINE_HOOK(0x7779AA, Main_Window_Proc_ObserverZoomWheel, 0x5)
 	Point2D mouse {};
 	if (Allowed() && WWMouseClass::Instance && OverScreenView(*WWMouseClass::Instance->GetCoords(&mouse)))
 	{
-		ZoomBy(pCommand == reinterpret_cast<const char*>(0x82764C) ? 1 : -1, mouse); // "SidebarUp" zooms in
+		ZoomBy(pCommand == CommandClass::SidebarUpName ? 1 : -1, mouse); // "SidebarUp" zooms in
 	}
 	else
 	{
-		reinterpret_cast<bool(__fastcall*)(const char*)>(0x533F50)(pCommand); // Activate_Command_From_Name
+		CommandClass::ActivateFromName(pCommand);
 	}
 
 	return 0x7779AF;

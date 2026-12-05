@@ -41,22 +41,6 @@
 
 namespace
 {
-	// Shroud shape frame for each combination of uncovered neighbours (0x7F4194).
-	const signed char* const ShadowFrames = reinterpret_cast<const signed char*>(0x7F4194);
-
-	struct Neighbour
-	{
-		short X, Y;
-		int Bit;
-	};
-
-	// In the original's lookup order.
-	constexpr Neighbour Neighbours[] = {
-		{ -1, -1, 0x40 }, { 0, -1, 0x80 }, { 1, -1, 0x01 },
-		{ -1, 0, 0x20 }, { 1, 0, 0x02 },
-		{ -1, 1, 0x10 }, { 0, 1, 0x08 }, { 1, 1, 0x04 },
-	};
-
 	template <typename Flags>
 	__forceinline int ShadowOf(const volatile CellStruct& cell, Flags CellClass::* field,
 		std::type_identity_t<Flags> covered, std::type_identity_t<Flags> seen)
@@ -66,14 +50,14 @@ namespace
 			return (centre & covered) ? -1 : -2;
 
 		int index = 0;
-		for (auto const& neighbour : Neighbours)
+		for (auto const& neighbour : TacticalClass::ShadowNeighbours)
 		{
 			const CellStruct at { static_cast<short>(cell.X + neighbour.X), static_cast<short>(cell.Y + neighbour.Y) };
 			if (!(MapClass::Instance.GetCellAt(at)->*field & seen))
 				index |= neighbour.Bit;
 		}
 
-		return ShadowFrames[index];
+		return TacticalClass::ShadowFrames[index];
 	}
 }
 

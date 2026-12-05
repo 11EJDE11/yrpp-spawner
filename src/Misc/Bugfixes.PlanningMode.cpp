@@ -38,7 +38,7 @@ DEFINE_HOOK(0x636CCC, PlanningTokenClass_RemoveNode_ClearActiveOwner, 0x6)
 	{
 		// The game's own clean-up for an emptied route, otherwise unused: decrements the count for
 		// the same house the other clear paths use and removes the owner from the list.
-		reinterpret_cast<void(__thiscall*)(TechnoClass*)>(0x6377B0u)(pOwner);
+		PlanningTokenClass::ClearOwnerRoute(pOwner);
 	}
 
 	return 0;

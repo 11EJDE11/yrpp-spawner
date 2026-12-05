@@ -72,22 +72,16 @@ namespace
 		return nullptr;
 	}
 
-	auto const IsZFudgeColumn = reinterpret_cast<int(__thiscall*)(TechnoClass*)>(0x703E70);
-	auto const IsZFudgeTunnel = reinterpret_cast<int(__thiscall*)(TechnoClass*)>(0x704000);
-	auto const IsZFudgeCliff = reinterpret_cast<int(__thiscall*)(TechnoClass*)>(0x704240);
-	auto const IsZFudgeBridge = reinterpret_cast<bool(__thiscall*)(TechnoClass*)>(0x703B10);
-	auto const GetZAdjustment = reinterpret_cast<int(__thiscall*)(TechnoClass*)>(0x704350);
-
 	int ComputeZAdjust(FootClass* pThis)
 	{
 		int adjust = 0;
 		if (auto const pLocomotor = pThis->Locomotor.GetInterfacePtr())
 			adjust = pLocomotor->Z_Adjust();
 
-		int fudge = IsZFudgeColumn(pThis) * pThis->GetTechnoType()->ZFudgeColumn;
-		const int tunnel = IsZFudgeTunnel(pThis) * pThis->GetTechnoType()->ZFudgeTunnel;
-		const int cliff = IsZFudgeCliff(pThis) * pThis->GetTechnoType()->ZFudgeCliff;
-		const int bridge = IsZFudgeBridge(pThis) ? pThis->GetTechnoType()->ZFudgeBridge : 0;
+		int fudge = pThis->IsZFudgeColumn() * pThis->GetTechnoType()->ZFudgeColumn;
+		const int tunnel = pThis->IsZFudgeTunnel() * pThis->GetTechnoType()->ZFudgeTunnel;
+		const int cliff = pThis->IsZFudgeCliff() * pThis->GetTechnoType()->ZFudgeCliff;
+		const int bridge = pThis->IsZFudgeBridge() ? pThis->GetTechnoType()->ZFudgeBridge : 0;
 
 		if (fudge <= tunnel)
 			fudge = tunnel;
@@ -96,7 +90,7 @@ namespace
 		if (fudge <= bridge)
 			fudge = bridge;
 
-		return adjust + fudge + GetZAdjustment(pThis);
+		return adjust + fudge + pThis->TechnoClass::GetZAdjustment();
 	}
 
 	int __fastcall ZAdjust(FootClass* pThis, void*)

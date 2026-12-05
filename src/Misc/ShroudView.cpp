@@ -137,10 +137,8 @@ namespace
 
 		if (radarPixels)
 		{
-			// RadarClass 0x6565A0 redraws the minimap pixels of one cell.
-			using RadarCell = void(__thiscall*)(RadarClass*, CellStruct*);
 			for (const int index : View.RadarList)
-				reinterpret_cast<RadarCell>(0x6565A0)(&RadarClass::Instance, &MapClass::Instance.Cells[index]->MapCoords);
+				RadarClass::Instance.DrawCellPixels(&MapClass::Instance.Cells[index]->MapCoords);
 		}
 
 		View.RadarList.clear();
@@ -149,8 +147,7 @@ namespace
 	void RedrawEverything()
 	{
 		// As playback's reveal does: every radar pixel from the cells (0x657CE0), and the whole view.
-		using RadarUpdateMap = void(__thiscall*)(RadarClass*);
-		reinterpret_cast<RadarUpdateMap>(0x657CE0)(&RadarClass::Instance);
+		RadarClass::Instance.UpdateMap();
 		MapClass::Instance.MarkNeedsRedraw(1);
 	}
 

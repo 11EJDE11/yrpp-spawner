@@ -32,31 +32,23 @@
 // Kirov 64 -> 25 us a draw, a dreadnought 34 -> 18), played back 4.95 -> 3.42 ms a frame.
 
 #include <Surface.h>
+#include <Helpers/VTable.h>
 
 #include <Utilities/Macro.h>
 
 namespace
 {
-	// BSurface's vtable and the entries the shortcut stands in for.
-	constexpr uintptr_t BSurfaceVTable = 0x7E2070;
-	constexpr uintptr_t BSurfaceLock = 0x4115F0;
-	constexpr uintptr_t XSurfaceUnlock = 0x411570;
-	constexpr uintptr_t BSurfaceGetBytesPerPixel = 0x411630;
-	constexpr uintptr_t BSurfaceGetPitch = 0x411640;
-	constexpr uintptr_t SurfaceGetWidth = 0x411540;
-
-	BYTE* const VoxelPixelBuffer = reinterpret_cast<BYTE*>(0xB2FF78);
-
 	// Whether BSurface's Lock, Unlock and size queries are still the game's, read once: a patched
 	// entry would change what Lock(x, y) points at.
 	bool PlainBSurface()
 	{
 		static const bool plain = []
 		{
-			auto const pVTable = reinterpret_cast<const uintptr_t*>(BSurfaceVTable);
-			return pVTable[0x5C / 4] == BSurfaceLock && pVTable[0x60 / 4] == XSurfaceUnlock
-				&& pVTable[0x70 / 4] == BSurfaceGetBytesPerPixel && pVTable[0x74 / 4] == BSurfaceGetPitch
-				&& pVTable[0x7C / 4] == SurfaceGetWidth;
+			using Game = BSurface::GameFunctions;
+			auto const pVTable = reinterpret_cast<const uintptr_t*>(BSurface::VTable);
+			return pVTable[0x5C / 4] == Game::Lock && pVTable[0x60 / 4] == Game::Unlock
+				&& pVTable[0x70 / 4] == Game::GetBytesPerPixel && pVTable[0x74 / 4] == Game::GetPitch
+				&& pVTable[0x7C / 4] == Game::GetWidth;
 		}();
 
 		return plain;
@@ -74,9 +66,9 @@ namespace
 
 		explicit MaskReader(Surface* pSurface) : pSurface { pSurface }
 		{
-			if (*reinterpret_cast<const uintptr_t*>(pSurface) == BSurfaceVTable && PlainBSurface())
+			if (VTable::Get(pSurface) == BSurface::VTable && PlainBSurface())
 			{
-				pBuffer = *reinterpret_cast<BYTE* const*>(reinterpret_cast<const BYTE*>(pSurface) + 0x14);
+				pBuffer = static_cast<const BYTE*>(static_cast<BSurface*>(pSurface)->Buffer.Buffer);
 				Width = static_cast<unsigned int>(pSurface->Width);
 				Height = static_cast<unsigned int>(pSurface->Height);
 				BytesPerPixel = static_cast<XSurface*>(pSurface)->BytesPerPixel;
@@ -132,8 +124,8 @@ DEFINE_HOOK(0x7569BA, VoxelLibraryClass_DrawShadow_MaskedLoop, 0x7)
 			const unsigned int pixel = (y & 0xFF00) | ((x & 0xFFFF) >> 8);
 			const int pointX = static_cast<int>((shadowX + ((x >> 8) & 0xFF)) & 0xFFFF);
 			const int pointY = static_cast<int>((shadowY + ((y >> 8) & 0xFF)) & 0xFFFF);
-			VoxelPixelBuffer[pixel] = mask.Get(pointX, pointY) == 0;
-			VoxelPixelBuffer[pixel + 1] = mask.Get(pointX + 1, pointY) == 0;
+			BSurface::VoxelPixelBuffer[pixel] = mask.Get(pointX, pointY) == 0;
+			BSurface::VoxelPixelBuffer[pixel + 1] = mask.Get(pointX + 1, pointY) == 0;
 		}
 
 		x = rowX + rowStepX;

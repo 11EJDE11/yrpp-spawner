@@ -49,26 +49,6 @@
 
 namespace
 {
-	bool __fastcall IsValidCell(const CellStruct& cell)
-	{
-		using Function = bool(__thiscall*)(MapClass*, const CellStruct*);
-		return reinterpret_cast<Function>(0x5657E0)(&MapClass::Instance, &cell);
-	}
-
-	CellClass* CellAt(const CellStruct& cell)
-	{
-		using Function = CellClass*(__thiscall*)(MapClass*, const CellStruct*);
-		return reinterpret_cast<Function>(0x5657A0)(&MapClass::Instance, &cell);
-	}
-
-	RectangleStruct TileRect(CellClass* pCell)
-	{
-		using Function = RectangleStruct*(__thiscall*)(CellClass*, RectangleStruct*);
-		RectangleStruct rect {};
-		reinterpret_cast<Function>(0x47FF80)(pCell, &rect);
-		return rect;
-	}
-
 	void Grow(RectangleStruct& total, bool& any, const RectangleStruct& rect)
 	{
 		if (rect.Width <= 0 || rect.Height <= 0)
@@ -103,12 +83,14 @@ namespace
 			for (int dx = -radius; dx <= radius; ++dx)
 			{
 				const CellStruct cell { static_cast<short>(centreX + dx), static_cast<short>(centreY + dy) };
-				if (static_cast<unsigned short>(cell.X) >= 512 || static_cast<unsigned short>(cell.Y) >= 512 || !IsValidCell(cell))
+				// Bounded as Valid_Cell (0x5657E0) is not: it only checks the cell pointer.
+				if (static_cast<unsigned short>(cell.X) >= 512 || static_cast<unsigned short>(cell.Y) >= 512
+					|| !MapClass::Instance.CellExists(cell))
 					continue;
 
-				CellClass* const pCell = CellAt(cell);
+				CellClass* const pCell = MapClass::Instance.GetCellAt(cell);
 				RectangleStruct rect {};
-				Grow(total, any, TileRect(pCell));
+				Grow(total, any, *pCell->GetTileRect(&rect));
 				Grow(total, any, *pCell->GetContainingRect(&rect));
 				Grow(total, any, *pCell->ShapeRect(&rect));
 			}
@@ -117,8 +99,7 @@ namespace
 		// GScreenClass::Flag_To_Redraw without the complete redraw.
 		if (TacticalClass::Instance)
 			TacticalClass::Instance->Redrawing = true;
-		using IncRedraws = void(__thiscall*)(MapClass*);
-		reinterpret_cast<IncRedraws>(0x578AC0)(&MapClass::Instance);
+		MapClass::Instance.IncRedraws();
 
 		if (!any || !TacticalClass::Instance)
 			return;

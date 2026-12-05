@@ -60,9 +60,6 @@ namespace ReplaySystem::Statistics
 		constexpr int MaxTypeIndex = 0x1000;
 		// The statistics packet is built in a 0x8000-byte stack buffer (Send_Statistics_Packet).
 		constexpr int MaxStatsPacketBytes = 0x8000;
-		// Globals Send_Statistics_Packet reads for OOSY and FINI.
-		constexpr uintptr_t OutOfSyncAddress = 0xA8B8C2;
-		constexpr uintptr_t SawCompletionAddress = 0xA8B8C1;
 
 		// Lost counts by kind, in StatisticsHouseArray_Lost* order.
 		enum LostKind { Lost_Aircraft, Lost_Infantry, Lost_Units, Lost_Buildings, Lost_Count };
@@ -552,8 +549,9 @@ namespace ReplaySystem::Statistics
 			game.EndUnixTime = static_cast<uint64_t>(time(nullptr));
 			game.EndFrame = static_cast<int32_t>(Unsorted::CurrentFrame);
 			game.OutOfSyncFrame = State.OutOfSyncFrame;
-			game.OutOfSync = *reinterpret_cast<const bool*>(OutOfSyncAddress) ? 1 : 0;
-			game.SawCompletion = *reinterpret_cast<const bool*>(SawCompletionAddress) ? 1 : 0;
+			// The globals Send_Statistics_Packet reads for OOSY and FINI.
+			game.OutOfSync = Game::Network::OutOfSync ? 1 : 0;
+			game.SawCompletion = Game::Network::SawCompletion ? 1 : 0;
 
 			const size_t chunk = out.Begin(StatisticsChunk_Game);
 			out.Value(game);
@@ -568,7 +566,7 @@ namespace ReplaySystem::Statistics
 
 	void OnFrame(int frame)
 	{
-		if (State.OutOfSyncFrame < 0 && *reinterpret_cast<const bool*>(OutOfSyncAddress))
+		if (State.OutOfSyncFrame < 0 && Game::Network::OutOfSync)
 			State.OutOfSyncFrame = frame;
 	}
 

@@ -67,12 +67,6 @@
 
 namespace
 {
-	// The game's own TacticalClass::AdjustForZ. YRpp's inline version has the same formula in SSE
-	// doubles; the game's rounds through the x87 unit, and the base cell has to come out as Ares
-	// gets it.
-	int __fastcall GameAdjustForZ(int height)
-		JMP_STD(0x6D20E0);
-
 	// Cell coordinates wrap at 16 bits, as Ares' arithmetic on them does.
 	CellStruct Add(CellStruct a, CellStruct b)
 	{
@@ -119,7 +113,9 @@ namespace
 		// 0x10069FD0
 		explicit Revealer(const CoordStruct& coords)
 		{
-			const int adjust = (GameAdjustForZ(coords.Z) / -30) << 8;
+			// The game's own AdjustForZ, not YRpp's inline one: it rounds through the x87 unit, and the
+			// base cell has to come out as Ares gets it.
+			const int adjust = (TacticalClass::ZDepthAdjustForHeight(coords.Z) / -30) << 8;
 			BaseCell = CellClass::Coord2Cell(coords + CoordStruct { adjust, adjust, 0 });
 			CellOffset = Sub(Sub(BaseCell, CellClass::Coord2Cell(coords)), CellStruct { 2, 2 });
 
@@ -256,26 +252,18 @@ namespace
 				if (!(centre & AltCellFlags::Mapped))
 					return (centre & AltCellFlags::Clear) ? -1 : -2;
 
-				struct Neighbour { int X, Y, Bit; };
-				static constexpr Neighbour Neighbours[] = {
-					{ -1, -1, 0x40 }, { 0, -1, 0x80 }, { 1, -1, 0x01 },
-					{ -1, 0, 0x20 }, { 1, 0, 0x02 },
-					{ -1, 1, 0x10 }, { 0, 1, 0x08 }, { 1, 1, 0x04 },
-				};
-
 				int index = 0;
-				for (auto const& neighbour : Neighbours)
+				for (auto const& neighbour : TacticalClass::ShadowNeighbours)
 				{
 					if (!(Flags[Slot(offset.X + neighbour.X, offset.Y + neighbour.Y)] & AltCellFlags::Mapped))
 						index |= neighbour.Bit;
 				}
 
-				return ShadowFrames[index];
+				return TacticalClass::ShadowFrames[index];
 			}
 
 		private:
 			static constexpr int MaxSide = 2 * 25 + 1;
-			static inline const signed char* const ShadowFrames = reinterpret_cast<const signed char*>(0x7F4194);
 
 			int Slot(int x, int y) const { return (y + Reach) * Side + (x + Reach); }
 

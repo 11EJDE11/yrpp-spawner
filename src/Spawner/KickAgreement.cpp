@@ -267,8 +267,7 @@ namespace
 	// per-connection sync data along and queues the REMOVEPLAYER event.
 	void Kick_Player_Now(int connection_index)
 	{
-		using KickFn = int(__fastcall*)(void* net, int index, TheirSync* their, int error);
-		reinterpret_cast<KickFn>(0x64B240)(&IPXManagerClass::Instance, connection_index, TheirSync::Array, 1);
+		IPXManagerClass::KickPlayerNow(&IPXManagerClass::Instance, connection_index, TheirSync::Array, 1);
 	}
 
 	template <typename Queue, typename Predicate>

@@ -31,6 +31,7 @@
 #include <FootClass.h>
 #include <MapClass.h>
 #include <TechnoClass.h>
+#include <Unsorted.h>
 
 #include <intrin.h>
 
@@ -403,7 +404,7 @@ namespace FPStateGuard
 	// x87 maths before that, and Ares' own conversions, run with whatever a driver left set.
 	void RepairX87(const char* pSite)
 	{
-		WORD expected = *reinterpret_cast<const WORD*>(0x822D80);
+		WORD expected = Game::FPUCodeword;
 		if (!expected)
 			return;
 

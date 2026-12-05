@@ -440,8 +440,7 @@ namespace ReplaySystem
 		// flagged for a complete redraw, as Reveal_All_Map does (0x6E1330).
 		void RedrawAfterPlaybackReveal()
 		{
-			using RadarUpdateMap = void(__thiscall*)(RadarClass*);
-			reinterpret_cast<RadarUpdateMap>(0x657CE0)(&RadarClass::Instance);
+			RadarClass::Instance.UpdateMap();
 
 			MapClass::Instance.MarkNeedsRedraw(1);
 		}

@@ -78,10 +78,9 @@ namespace
 {
 	constexpr uint32_t ChatExtMagic = 0x32435259; // 'YRC2'
 
-	// Message_Input's chat scope, set by the key that opened the prompt (0x55E550): 1 (Enter) the
-	// ChatMask houses, 2 (Backspace) allies, 3 (backslash) everyone. Zero once the observer check has
+	// Message_Input's chat scope (see MessageListClass::ChatScope). Zero once the observer check has
 	// refused the send.
-	int& ChatScope = *reinterpret_cast<int*>(0xABCE18);
+	int& ChatScope = MessageListClass::ChatScope;
 
 	// Set between the send loop and the local print of the same message.
 	bool HasOutgoingSalt = false;
