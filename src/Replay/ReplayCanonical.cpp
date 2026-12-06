@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/Limits.h>
 #include "ReplayCanonical.h"
 
 #include <Ext/Event/Body.h>
@@ -253,36 +254,39 @@ namespace Replay
 		return static_cast<EventTypeExt>(type) == EventTypeExt::ChatFingerprint;
 	}
 
-	// Every player slot spawn.ini describes: the eight sections the spawner reads players from, and
-	// the AI slots in the HouseColors/HouseCountries/HouseHandicaps lists.
+	// Every player slot spawn.ini describes: the sections the spawner reads players from ([Settings],
+	// [Other1] ... [Other29]), and the AI slots in the HouseColors/HouseCountries/HouseHandicaps lists.
 	std::vector<CanonicalPlayer> ReadCanonicalPlayers(const char* spawnIni, size_t size)
 	{
-		static const char* const playerSections[8] = {
-			"settings", "other1", "other2", "other3", "other4", "other5", "other6", "other7" };
-		static const char* const multiTags[8] = {
-			"multi1", "multi2", "multi3", "multi4", "multi5", "multi6", "multi7", "multi8" };
-
 		const IniSections ini = ParseIni(spawnIni, size);
 		std::vector<CanonicalPlayer> players;
 
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < Limits::MaxPlayers; ++i)
 		{
+			char section[16];
+			char multiTag[16];
+			if (i == 0)
+				strcpy_s(section, "settings");
+			else
+				sprintf_s(section, "other%d", i);
+			sprintf_s(multiTag, "multi%d", i + 1);
+
 			CanonicalPlayer player {};
-			const std::string* pName = FindValue(ini, playerSections[i], "name");
+			const std::string* pName = FindValue(ini, section, "name");
 
 			if (pName && !pName->empty())
 			{
 				player.IsHuman = true;
 				player.NameUtf8 = *pName;
-				player.Color = ReadInt(ini, playerSections[i], "color");
-				player.Country = ReadInt(ini, playerSections[i], "side");
-				player.IsObserver = ReadBool(ini, playerSections[i], "isspectator");
+				player.Color = ReadInt(ini, section, "color");
+				player.Country = ReadInt(ini, section, "side");
+				player.IsObserver = ReadBool(ini, section, "isspectator");
 			}
 			else
 			{
-				player.Color = ReadInt(ini, "housecolors", multiTags[i]);
-				player.Country = ReadInt(ini, "housecountries", multiTags[i]);
-				player.Difficulty = ReadInt(ini, "househandicaps", multiTags[i]);
+				player.Color = ReadInt(ini, "housecolors", multiTag);
+				player.Country = ReadInt(ini, "housecountries", multiTag);
+				player.Difficulty = ReadInt(ini, "househandicaps", multiTag);
 				if (player.Color < 0 && player.Country < 0 && player.Difficulty < 0)
 					continue;
 			}
