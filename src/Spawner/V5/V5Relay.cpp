@@ -29,6 +29,7 @@
 *  slot of every engine destination index and back.
 */
 
+#include <Spawner/Limits.h>
 #include "V5Relay.h"
 #include "V5.h"
 #include "V5Net.h"
@@ -66,7 +67,7 @@ int WINAPI V5Relay::SendTo(int sockfd, char* buf, size_t len, int flags, sockadd
 		return NetHack::SendTo(sockfd, buf, len, flags, dest_addr, addrlen);
 
 	const int index = dest_addr->sin_addr.s_addr - 1;
-	if (index < 0 || index >= 8)
+	if (index < 0 || index >= Limits::MaxPeers)
 		return -1;
 
 	const uint8_t toSlot = (uint8_t)ntohs(ListAddress::Array[index].Port);
