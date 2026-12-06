@@ -194,7 +194,7 @@ namespace ReplaySystem
 }
 
 void ReplaySystem::RecordChatMessage(int houseIndex, const wchar_t* senderName, const wchar_t* message, int colorSchemeIndex,
-	const uint8_t* pSalt, ChatLabel label, uint8_t recipients)
+	const uint8_t* pSalt, ChatLabel label, uint32_t recipients)
 {
 	if (!ReplaySystem::IsRecordingActive())
 		return;

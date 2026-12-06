@@ -61,7 +61,11 @@ struct GlobalPacket_NetMessage
 	uint8_t Salt[16];
 	uint8_t HasSalt;
 	uint8_t Label;      // ChatLabel
-	uint8_t Recipients; // a bit per house index
+	uint8_t Recipients; // a bit per house index, houses 0-7
+	// Houses 8-31 (games of more than 8 players): the next bits of the recipients, behind their own
+	// magic, as the rest of the buffer holds whatever an earlier packet left there.
+	uint32_t WideMagic;
+	uint32_t RecipientsHigh;
 };
 
 #pragma pack(pop)
@@ -77,6 +81,8 @@ static_assert(offsetof(HouseTypeClass, Multiplay) == 0x1A5);
 namespace
 {
 	constexpr uint32_t ChatExtMagic = 0x32435259; // 'YRC2'
+	constexpr uint32_t ChatWideMagic = 0x57435259; // 'YRCW'
+	constexpr int MaxChatHouses = 32;
 
 	// Message_Input's chat scope (see MessageListClass::ChatScope). Zero once the observer check has
 	// refused the send.
@@ -86,7 +92,7 @@ namespace
 	bool HasOutgoingSalt = false;
 	uint8_t OutgoingSalt[16] = {};
 	ChatLabel OutgoingLabel = ChatLabel::Unknown;
-	uint8_t OutgoingRecipients = 0;
+	uint32_t OutgoingRecipients = 0;
 
 	// The sender name the message list prints, with the label after it.
 	wchar_t ReceivedSenderName[48] = {};
@@ -95,6 +101,23 @@ namespace
 	bool HasExtension()
 	{
 		return GlobalPacket_NetMessage::Instance.ExtMagic == ChatExtMagic;
+	}
+
+	uint32_t ReceivedRecipients()
+	{
+		const auto& packet = GlobalPacket_NetMessage::Instance;
+		if (!HasExtension())
+			return 0;
+		uint32_t recipients = packet.Recipients;
+		if (packet.WideMagic == ChatWideMagic)
+			recipients |= packet.RecipientsHigh << 8;
+		return recipients;
+	}
+
+	// The houses ChatMask has room for: 8, or 32 once the network arrays are moved (PlayerLimit.Net.cpp).
+	int ChatMaskHouses()
+	{
+		return Game::ChatMaskCount;
 	}
 
 	const uint8_t* ReceivedSalt()
@@ -107,7 +130,7 @@ namespace
 	// Who Message_Input's send loop (0x55EE8B-0x55F03F) sends to: every multiplayer house but the
 	// sender's own that is masked in ChatMask for scope 1, allied for scope 2, or any for scope 3.
 	// The loop then sends to the connection of that house's name, which only a human player has.
-	void ComputeRecipients(int scope, ChatLabel& label, uint8_t& recipients)
+	void ComputeRecipients(int scope, ChatLabel& label, uint32_t& recipients)
 	{
 		label = ChatLabel::Unknown;
 		recipients = 0;
@@ -116,16 +139,16 @@ namespace
 		if (!pSender || scope < 1 || scope > 3)
 			return;
 
-		uint8_t players = 0; // everyone else, observers aside
-		uint8_t allies = 0;
-		const int count = std::min(HouseClass::Array.Count, 8);
+		uint32_t players = 0; // everyone else, observers aside
+		uint32_t allies = 0;
+		const int count = std::min(HouseClass::Array.Count, std::min(ChatMaskHouses(), MaxChatHouses));
 		for (int i = 0; i < count; ++i)
 		{
 			const HouseClass* const pHouse = HouseClass::Array.GetItem(i);
 			if (!pHouse || pHouse == pSender || !pHouse->Type || !pHouse->Type->Multiplay || !pHouse->IsHumanPlayer)
 				continue;
 
-			const uint8_t bit = static_cast<uint8_t>(1u << i);
+			const uint32_t bit = 1u << i;
 			const bool ally = pSender->IsAlliedWith(pHouse);
 			if (!pHouse->IsObserver())
 			{
@@ -138,7 +161,7 @@ namespace
 				recipients |= bit;
 		}
 
-		const uint8_t reached = recipients & players;
+		const uint32_t reached = recipients & players;
 		if (scope == 3 || (scope == 1 && reached == players))
 			label = ChatLabel::All;
 		else if (scope == 2 || (allies != 0 && reached == allies))
@@ -240,7 +263,9 @@ DEFINE_HOOK(0x55EF38, MessageSend_DisableChat, 0x6)
 	else
 		memset(packet.Salt, 0, sizeof(packet.Salt));
 	packet.Label = static_cast<uint8_t>(OutgoingLabel);
-	packet.Recipients = OutgoingRecipients;
+	packet.Recipients = static_cast<uint8_t>(OutgoingRecipients & 0xFF);
+	packet.WideMagic = ChatWideMagic;
+	packet.RecipientsHigh = OutgoingRecipients >> 8;
 
 	return 0; // execute original: cmp edi, ebx; mov [esp+0x14], ebx
 }
@@ -292,7 +317,7 @@ DEFINE_HOOK(0x55DDA0, MainLoop_AfterRender_DisableChat, 0x5)
 {
 	if (IsDisableChatEnabled())
 	{
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < ChatMaskHouses(); ++i)
 			Game::ChatMask[i] = false;
 	}
 
@@ -307,12 +332,12 @@ DEFINE_HOOK(0x48D92B, NetworkCallBack_NetMessage_Print, 0x5)
 	enum { SkipMessage = 0x48DAD3, PrintMessage = 0x48D937 };
 
 	const int houseIndex = GlobalPacket_NetMessage::Instance.HouseIndex;
-	HouseClass* pRecordHouse = (houseIndex < 8 && HouseClass::Array.ValidIndex(houseIndex))
+	HouseClass* pRecordHouse = (houseIndex < MaxChatHouses && HouseClass::Array.ValidIndex(houseIndex))
 		? HouseClass::Array.GetItem(houseIndex) : nullptr;
 
 	const ChatLabel label = HasExtension()
 		? InGameChat::ToLabel(GlobalPacket_NetMessage::Instance.Label) : ChatLabel::Unknown;
-	const uint8_t recipients = HasExtension() ? GlobalPacket_NetMessage::Instance.Recipients : 0;
+	const uint32_t recipients = ReceivedRecipients();
 
 	// Recorded ahead of the DisableChat and ChatMask filters below, so a replay holds what was
 	// sent rather than what this client chose to display
@@ -334,17 +359,20 @@ DEFINE_HOOK(0x48D92B, NetworkCallBack_NetMessage_Print, 0x5)
 		return SkipMessage;
 	}
 
-	if (houseIndex < 8 && Game::ChatMask[houseIndex])
+	if (houseIndex < ChatMaskHouses() && Game::ChatMask[houseIndex])
 	{
 		if (pRecordHouse)
 		{
 			GlobalPacket_NetMessage::Instance.Color = pRecordHouse->ColorSchemeIndex;
 			InGameChat::ComposeSenderName(ReceivedSenderName, std::size(ReceivedSenderName), pRecordHouse->UIName, label);
 			R->ESI(ReceivedSenderName);
+			Debug::Log("[Chat] Message from house %d shown (label %d, recipients 0x%X).\n",
+				houseIndex, static_cast<int>(label), recipients);
 			return PrintMessage;
 		}
 	}
 
+	Debug::Log("[Chat] Message from house %d not shown (chat with it is off here).\n", houseIndex);
 	return SkipMessage;
 }
 

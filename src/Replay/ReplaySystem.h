@@ -98,5 +98,5 @@ namespace ReplaySystem
 	void QueueChatFingerprint(const uint8_t (&salt)[16], int houseIndex, const wchar_t* message);
 	// label is a ChatLabel, recipients a bit per house index; both 0 when the sender did not say.
 	void RecordChatMessage(int houseIndex, const wchar_t* senderName, const wchar_t* message, int colorSchemeIndex,
-		const uint8_t* pSalt, ChatLabel label, uint8_t recipients);
+		const uint8_t* pSalt, ChatLabel label, uint32_t recipients);
 }
