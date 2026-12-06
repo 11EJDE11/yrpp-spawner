@@ -26,7 +26,7 @@
 #include <winsock.h>
 #pragma comment(lib, "wsock32.lib")
 
-ListAddress ListAddress::Array[8] = {};
+ListAddress ListAddress::Array[Limits::MaxPeers] = {};
 
 bool NetHack::RequirePortMatch = false;
 
@@ -47,7 +47,7 @@ int WINAPI NetHack::SendTo(
 	const int index = dest_addr->sin_addr.s_addr - 1;
 
 	// validate index
-	if (index >= 8 || index < 0)
+	if (index >= Limits::MaxPeers || index < 0)
 		return -1;
 
 	const auto player = ListAddress::Array[index];
@@ -116,7 +116,7 @@ int WINAPI NetHack::RecvFrom(
 	int peer = -1;
 
 	// now, we need to map src_addr ip/port to index by reversing the search!
-	for (char i = 0; i < (char)std::size(ListAddress::Array); ++i)
+	for (int i = 0; i < (int)std::size(ListAddress::Array); ++i)
 	{
 		const auto player = ListAddress::Array[i];
 		// compare ip

@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "Limits.h"
 #include "ProtocolZero.h"
 #include "ProtocolZero.LatencyLevel.h"
 
@@ -110,11 +111,13 @@ void ProtocolZero::HandleResponseTime2(EventExt* event)
 		return;
 	}
 
-	static int32_t PlayerMaxAheads[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-	static uint8_t PlayerLatencyMode[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-	static int32_t PlayerLastTimingFrame[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	static int32_t PlayerMaxAheads[Limits::MaxHouses] = {};
+	static uint8_t PlayerLatencyMode[Limits::MaxHouses] = {};
+	static int32_t PlayerLastTimingFrame[Limits::MaxHouses] = {};
 
 	int32_t houseIndex = event->HouseIndex;
+	if (houseIndex < 0 || houseIndex >= Limits::MaxHouses)
+		return;
 	PlayerMaxAheads[houseIndex] = (int32_t)event->ResponseTime2.MaxAhead;
 	PlayerLatencyMode[houseIndex] = event->ResponseTime2.LatencyLevel;
 	PlayerLastTimingFrame[houseIndex] = event->Frame;
@@ -127,13 +130,13 @@ void ProtocolZero::HandleResponseTime2(EventExt* event)
 	// Age against the newest frame in the reports, not the local frame, so every
 	// client reaches the same result.
 	int newestReportFrame = 0;
-	for (char i = 0; i < (char)std::size(PlayerLastTimingFrame); ++i)
+	for (int i = 0; i < (int)std::size(PlayerLastTimingFrame); ++i)
 	{
 		if (PlayerLastTimingFrame[i] > newestReportFrame)
 			newestReportFrame = PlayerLastTimingFrame[i];
 	}
 
-	for (char i = 0; i < (char)std::size(PlayerMaxAheads); ++i)
+	for (int i = 0; i < (int)std::size(PlayerMaxAheads); ++i)
 	{
 		if (newestReportFrame >= (PlayerLastTimingFrame[i] + (ProtocolZero::SendResponseTimeFrame / 2)))
 		{

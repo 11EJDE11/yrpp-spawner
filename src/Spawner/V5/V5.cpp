@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/Limits.h>
 #include <Replay/ReplaySystem.h>
 #include <Misc/Telemetry.h>
 #include "V5Host.h"
@@ -911,7 +912,7 @@ namespace
 		std::vector<std::pair<uint8_t, uint8_t>> map;
 		const auto* config = Spawner::GetConfig();
 
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < (int)std::size(config->Players); ++i)
 		{
 			const auto& player = config->Players[i];
 			if (!player.IsHuman || player.Port <= 0 || player.Port > 255)
@@ -1141,7 +1142,7 @@ namespace
 	// This player's own cost here, and on the host everyone's as they report it.
 	void WriteProcessFigures()
 	{
-		int costs[8];
+		int costs[Limits::MaxHouses];
 		V5Host::GetFrameCosts(costs);
 		const int own = (g_logicMsX10 + g_renderMsX10 + 5) / 10;
 		const int me = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
@@ -1154,7 +1155,7 @@ namespace
 			const int house = node->HouseIndex;
 			if (house == me && own > 0)
 				node->Time = own;
-			else if (house >= 0 && house < 8 && costs[house] >= 0)
+			else if (house >= 0 && house < Limits::MaxHouses && costs[house] >= 0)
 				node->Time = costs[house];
 		}
 	}
@@ -1782,7 +1783,7 @@ int V5::OwnFrameCostMs()
 
 void V5::SetProcessFigure(int house, int ms)
 {
-	if (house >= 0 && house < 8 && ms > 0)
+	if (house >= 0 && house < Limits::MaxHouses && ms > 0)
 		SetNodeTime(house, ms);
 }
 

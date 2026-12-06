@@ -15,11 +15,12 @@
 */
 
 #pragma once
+#include "Limits.h"
 #include <winsock.h>
 
 struct ListAddress
 {
-	static ListAddress Array[8];
+	static ListAddress Array[Limits::MaxPeers];
 
 	u_short Port;
 	u_long  Ip;

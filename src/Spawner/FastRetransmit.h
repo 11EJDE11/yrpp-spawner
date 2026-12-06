@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "Limits.h"
+
 class ConnectionClass;
 struct SendQueueType;
 
@@ -37,7 +39,7 @@ class FastRetransmit
 {
 public:
 	// The engine allows at most 7 private connections; one spare slot.
-	static const int MaxPeers = 8;
+	static const int MaxPeers = Limits::MaxPeers;
 
 	static bool Enabled;
 

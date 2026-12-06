@@ -92,15 +92,15 @@ namespace
 	int g_lastUncapped = 0;
 
 	// Last clamped value per connection, so only distinct values are counted.
-	const ConnectionClass* g_capConnection[8] = {};
-	int g_capLast[8] = {};
+	const ConnectionClass* g_capConnection[Limits::MaxPeers] = {};
+	int g_capLast[Limits::MaxPeers] = {};
 
 	int& LastCapFor(const ConnectionClass* connection)
 	{
-		for (int k = 0; k < 8; ++k)
+		for (int k = 0; k < Limits::MaxPeers; ++k)
 			if (g_capConnection[k] == connection)
 				return g_capLast[k];
-		for (int k = 0; k < 8; ++k)
+		for (int k = 0; k < Limits::MaxPeers; ++k)
 			if (!g_capConnection[k])
 			{
 				g_capConnection[k] = connection;

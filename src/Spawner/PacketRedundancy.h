@@ -25,6 +25,7 @@
 */
 
 #pragma once
+#include "Limits.h"
 #include <stddef.h>
 
 class ConnectionClass;
@@ -32,7 +33,7 @@ class ConnectionClass;
 class PacketRedundancy
 {
 public:
-	static const int MaxPeers = 8;
+	static const int MaxPeers = Limits::MaxPeers;
 
 	static bool Enabled;
 	static int  Copies;

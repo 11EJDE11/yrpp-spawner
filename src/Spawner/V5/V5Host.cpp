@@ -288,7 +288,7 @@ namespace
 
 	// The house on each connection, once the game thread has told; until then HELLOs wait.
 	bool g_peerHousesKnown = false;
-	int g_peerHouses[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+	int g_peerHouses[Limits::MaxPeers];
 
 	// Which sequencer this is: 1 for the first host, and one more for each successor offered the game.
 	// Everything a sequencer sends its clients carries it, and they follow the highest, so a successor
@@ -782,7 +782,7 @@ namespace
 		// leaves everyone's game as it would had it said HELLO and left, rather than stay in it idle.
 		if (g_baseFrame > 0 && g_peerHousesKnown)
 		{
-			for (int peer = 0; peer < 8; ++peer)
+			for (int peer = 0; peer < Limits::MaxPeers; ++peer)
 			{
 				const int house = g_peerHouses[peer];
 				if (house < 0 || g_slots.count(house))
@@ -847,7 +847,7 @@ namespace
 			if (peer < 0 || peer >= 8 || g_peerHouses[peer] != house)
 			{
 				LogF("Refused a HELLO for house %d from peer %d, whose house is %d", house, peer,
-					peer >= 0 && peer < 8 ? g_peerHouses[peer] : -1);
+					peer >= 0 && peer < Limits::MaxPeers ? g_peerHouses[peer] : -1);
 				SendError(peer, 8, "Wrong house for this connection");
 				return;
 			}
@@ -1979,7 +1979,7 @@ namespace
 			// so that the frames go to everyone at once, even those who missed the new host's house;
 			// otherwise from their HELLOs.
 			s.Peer = s.House == localHouse ? V5Host::LocalPeer : -2;
-			for (int peer = 0; peer < 8 && s.Peer == -2 && g_peerHousesKnown; ++peer)
+			for (int peer = 0; peer < Limits::MaxPeers && s.Peer == -2 && g_peerHousesKnown; ++peer)
 			{
 				if (g_peerHouses[peer] == s.House)
 					s.Peer = peer;
@@ -2537,7 +2537,7 @@ bool V5Host::StartFromTakeover(const TakeoverState& state, int localHouse, const
 		s.SentThrough = -1;
 		s.RecvAdvancedAt = Clock::now();
 		s.Peer = t.House == localHouse ? V5Host::LocalPeer : -2;
-		for (int peer = 0; peer < 8 && s.Peer == -2 && g_peerHousesKnown; ++peer)
+		for (int peer = 0; peer < Limits::MaxPeers && s.Peer == -2 && g_peerHousesKnown; ++peer)
 		{
 			if (g_peerHouses[peer] == t.House)
 				s.Peer = peer;
@@ -2861,7 +2861,7 @@ bool V5Host::MostPlayersSilent(int ms)
 	return active > 0 && silent * 2 > active;
 }
 
-void V5Host::GetFrameCosts(int (&ms)[8])
+void V5Host::GetFrameCosts(int (&ms)[Limits::MaxHouses])
 {
 	std::fill(std::begin(ms), std::end(ms), -1);
 	std::lock_guard<std::mutex> lock(g_lock);
@@ -2869,7 +2869,7 @@ void V5Host::GetFrameCosts(int (&ms)[8])
 		return;
 	for (auto& [house, s] : g_slots)
 	{
-		if (house >= 0 && house < 8 && s.Active() && s.LogicX10 + s.RenderX10 > 0)
+		if (house >= 0 && house < Limits::MaxHouses && s.Active() && s.LogicX10 + s.RenderX10 > 0)
 			ms[house] = (s.LogicX10 + s.RenderX10 + 5) / 10;
 	}
 }
@@ -2890,7 +2890,7 @@ void V5Host::Deliver(int peer, const uint8_t* data, int len)
 		g_inbound.emplace_back(peer, std::vector<uint8_t>(data, data + len));
 }
 
-void V5Host::SetPeerHouses(const int (&houses)[8])
+void V5Host::SetPeerHouses(const int (&houses)[Limits::MaxPeers])
 {
 	std::lock_guard<std::mutex> lock(g_lock);
 	std::copy(std::begin(houses), std::end(houses), std::begin(g_peerHouses));
