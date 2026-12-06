@@ -459,14 +459,8 @@ bool Spawner::StartScenario(const char* pScenarioName)
 
 		if (Main::GetConfig()->AllowChat == false)
 		{
-			Game::ChatMask[0] = false;
-			Game::ChatMask[1] = false;
-			Game::ChatMask[2] = false;
-			Game::ChatMask[3] = false;
-			Game::ChatMask[4] = false;
-			Game::ChatMask[5] = false;
-			Game::ChatMask[6] = false;
-			Game::ChatMask[7] = false;
+			for (int i = 0; i < Game::ChatMaskCount; ++i)
+				Game::ChatMask[i] = false;
 		}
 
 		return true;

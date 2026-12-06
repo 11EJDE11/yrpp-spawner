@@ -332,9 +332,11 @@ load leaves the others with a different game.
 
 A side-channel record: uint8 type, zigzag house, zigzag aux, zigzag X, Y and Z, a varint length and
 that many bytes of UTF-8 sender name, the same for the text, then for a chat message a uint8 of flags -
-bit 0 a salt, bit 1 recipients, no others - followed by the 16-byte salt of its
-[fingerprint](#chat-fingerprints) when bit 0 is set, and by a uint8 label and a uint8 recipient mask
-when bit 1 is (see [Chat recipients](#chat-recipients)).
+bit 0 a salt, bit 1 recipients, bit 2 recipients past house 7 (only with bit 1), no others - followed
+by the 16-byte salt of its [fingerprint](#chat-fingerprints) when bit 0 is set, by a uint8 label and a
+uint8 recipient mask (houses 0-7) when bit 1 is, and by a uint32 of the recipients of houses 8-31
+(bit 0 is house 8) when bit 2 is (see [Chat recipients](#chat-recipients)). Bit 2 is only written when
+one of those houses got the message, so the records of games of 8 players are as before.
 
 An event: uint8 type, uint8 house, zigzag (`Frame` - the record's frame), then its payload:
 
@@ -849,7 +851,9 @@ receive it. It sends the result in the packet alongside the salt:
 
 - a label: 1 *All* (every other player, observers aside), 2 *Team* (the sender's allies, or the
   Backspace key), 3 *Private* (any other set), 0 when the sender did not say;
-- the recipients, a bit per house index.
+- the recipients, a bit per house index: a byte for houses 0-7, and for games of more than 8 players
+  a uint32 of houses 8-31 behind a `YRCW` magic (the rest of the 455 bytes holds whatever an earlier
+  packet left in the buffer, so a reader takes the bits only when the magic is there).
 
 The game shows the label after the sender's name, "Name (Team): ...", on the sender's screen and the
 recipients'; the replay records both and playback shows the label the same way. The label strings are

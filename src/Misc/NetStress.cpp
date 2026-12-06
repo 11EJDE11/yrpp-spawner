@@ -28,6 +28,7 @@
 //   DesyncChoice=load|continue|quit   what the game master picks in the desync dialog by itself
 //   BeaconFrame=F  beacons, from frame F (BeaconTest below); BeaconAll=1 in a skirmish places one for every
 //                house, allied to the player, to see them drawn
+//   ChatFrame=F  at frame F the player types "chat <house>" to everyone, through the game's own chat input
 //   DesyncFrame=F, DesyncHouse=N   house N draws one extra scenario random number at frame F (off unless set), which
 //                the sync CRC hashes: a control that a desync is detected and logged
 
@@ -87,6 +88,7 @@ namespace NetStress
 		int SwitchHoldLate; // V5's hold before a switch from the lockstep starts this many frames late
 		bool LeaveDestruct; // the leaver quits as the in-game menu does: DESTRUCT, then EXIT
 		int BeaconFrame;
+		int ChatFrame;
 		bool BeaconAll;
 		int SaveFrame;      // SaveName saves the game, as the in-game menu's Save does (a SAVEGAME event)
 		wchar_t SaveName[32];
@@ -137,6 +139,7 @@ namespace NetStress
 		// SaveFrame=F, SaveName=N: player N saves the game at frame F, as the in-game menu's Save does.
 		Config.SaveFrame = GetPrivateProfileIntA("NetStress", "SaveFrame", 0, path);
 		Config.BeaconFrame = GetPrivateProfileIntA("NetStress", "BeaconFrame", 0, path);
+		Config.ChatFrame = GetPrivateProfileIntA("NetStress", "ChatFrame", 0, path);
 		Config.BeaconAll = GetPrivateProfileIntA("NetStress", "BeaconAll", 0, path) != 0;
 		GetPrivateProfileStringW(L"NetStress", L"SaveName", L"", Config.SaveName, (DWORD)std::size(Config.SaveName),
 			std::wstring(path, path + strlen(path)).c_str());
@@ -417,6 +420,30 @@ namespace NetStress
 	}
 }
 
+namespace NetStress
+{
+	// The keys go through Message_Input (0x55E420), as the main loop passes it the keyboard's: '\' opens
+	// the prompt to everyone, then the text, then Enter sends it.
+	void PressKey(short key)
+	{
+		reinterpret_cast<void(__fastcall*)(short*)>(0x55E420)(&key);
+	}
+
+	void ChatTest(HouseClass* pPlayer, int frame)
+	{
+		if (Config.ChatFrame <= 0 || frame != Config.ChatFrame || HouseClass::IsCurrentPlayerObserver())
+			return;
+
+		char text[32];
+		sprintf_s(text, "CHAT %d", pPlayer->ArrayIndex);
+		Debug::Log("[NetStress] Typing \"%s\" to everyone at frame %d.\n", text, frame);
+		PressKey(0xDC); // VK_OEM_5, the '\' key
+		for (const char* p = text; *p; ++p)
+			PressKey(static_cast<short>(*p)); // VK codes of capitals, digits and space are their ASCII
+		PressKey(VK_RETURN);
+	}
+}
+
 DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 {
 	using namespace NetStress;
@@ -494,6 +521,8 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 
 		return 0;
 	}
+
+	ChatTest(pPlayer, frame);
 
 	if (noOrders)
 		return 0;

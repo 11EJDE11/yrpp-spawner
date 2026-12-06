@@ -449,3 +449,42 @@ DEFINE_HOOK(0x64C10D, BreakupReceivePacket_ReuseIndex, 0x6)
 
 #pragma endregion
 
+
+#pragma region Chat mask
+
+// Init_Game, Read_Scenario and MPlayer_Defeated turn chat on with every house by writing 0x01010101 to
+// the 8 bytes of ChatMask (two dword stores, relocated with the array). Houses 8 and up get the same at
+// those points here; without it a game of more than 8 players starts with no chat to or from them.
+namespace
+{
+	void ChatWithEveryHouse()
+	{
+		if (!Done)
+			return;
+		for (int i = 8; i < Game::ChatMaskCount; ++i)
+			Game::ChatMask[i] = 1;
+	}
+}
+
+// mov eax, 0x1010101 (5 bytes, replayed)
+DEFINE_HOOK(0x52CAC3, Init_Game_ChatMaskTail, 0x5)
+{
+	ChatWithEveryHouse();
+	return 0;
+}
+
+// mov ecx, 0x1010101 (5 bytes, replayed)
+DEFINE_HOOK(0x686B03, Read_Scenario_ChatMaskTail, 0x5)
+{
+	ChatWithEveryHouse();
+	return 0;
+}
+
+// mov eax, 0x1010101 (5 bytes, replayed)
+DEFINE_HOOK(0x4FC239, MPlayer_Defeated_ChatMaskTail, 0x5)
+{
+	ChatWithEveryHouse();
+	return 0;
+}
+
+#pragma endregion

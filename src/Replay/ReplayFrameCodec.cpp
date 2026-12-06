@@ -180,18 +180,26 @@ namespace Replay
 			if (record.Type == static_cast<uint8_t>(SideChannelEventType::ChatMessage))
 			{
 				uint8_t flags = 0;
-				if (!cursor.Value(flags) || (flags & ~(ChatRecordFlag_Salt | ChatRecordFlag_Recipients)) != 0)
+				if (!cursor.Value(flags) || (flags & ~(ChatRecordFlag_Salt | ChatRecordFlag_Recipients | ChatRecordFlag_WideRecipients)) != 0
+					|| ((flags & ChatRecordFlag_WideRecipients) != 0 && (flags & ChatRecordFlag_Recipients) == 0))
 					return false;
 
 				record.HasSalt = (flags & ChatRecordFlag_Salt) != 0;
 				if (record.HasSalt && !cursor.Bytes(record.Salt, sizeof(record.Salt)))
 					return false;
 
+				uint8_t low = 0;
 				if ((flags & ChatRecordFlag_Recipients) != 0
-					&& (!cursor.Value(record.Label) || !cursor.Value(record.Recipients)))
+					&& (!cursor.Value(record.Label) || !cursor.Value(low)))
 				{
 					return false;
 				}
+				record.Recipients = low;
+
+				uint32_t high = 0;
+				if ((flags & ChatRecordFlag_WideRecipients) != 0 && (!cursor.Value(high) || high > 0xFFFFFF))
+					return false;
+				record.Recipients |= high << 8;
 			}
 
 			return true;
@@ -297,14 +305,17 @@ namespace Replay
 				if (event.Type == static_cast<uint8_t>(SideChannelEventType::ChatMessage))
 				{
 					const bool hasRecipients = event.Label != 0;
+					const bool wide = hasRecipients && (event.Recipients >> 8) != 0;
 					AppendValue(block, static_cast<uint8_t>((event.HasSalt ? ChatRecordFlag_Salt : 0)
-						| (hasRecipients ? ChatRecordFlag_Recipients : 0)));
+						| (hasRecipients ? ChatRecordFlag_Recipients : 0) | (wide ? ChatRecordFlag_WideRecipients : 0)));
 					if (event.HasSalt)
 						AppendBytes(block, event.Salt, sizeof(event.Salt));
 					if (hasRecipients)
 					{
 						AppendValue(block, event.Label);
-						AppendValue(block, event.Recipients);
+						AppendValue(block, static_cast<uint8_t>(event.Recipients & 0xFF));
+						if (wide)
+							AppendValue(block, static_cast<uint32_t>(event.Recipients >> 8));
 					}
 				}
 			}
