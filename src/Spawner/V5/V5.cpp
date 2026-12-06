@@ -39,6 +39,7 @@ void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 #include <MessageListClass.h>
 #include <ScenarioClass.h>
 #include <SessionClass.h>
+#include <TheirSync.h>
 #include <TacticalClass.h>
 #include <UDPInterfaceClass.h>
 #include <Unsorted.h>
@@ -90,7 +91,8 @@ namespace
 		unsigned char Array[1];
 	};
 
-	RawQueue& DoListRaw() { return *reinterpret_cast<RawQueue*>(0x8B41F8); }
+	// EventClass::DoList with its Head and Tail writable (QueueClass keeps them private).
+	RawQueue& DoListRaw() { return *reinterpret_cast<RawQueue*>(&EventClass::DoList); }
 	constexpr int DoListMask = 0x3FFF;
 	// Room kept in the DoList (16384 events) while unpacking frames ahead of the game, more than any one
 	// frame can hold: a full DoList drops events, and the player that dropped them desyncs (tun53: a
@@ -103,30 +105,31 @@ namespace
 		return reinterpret_cast<EventClass*>(&DoListRaw().Array[0] + (size_t)(index & DoListMask) * EventSize);
 	}
 
-	int& Session_MPlayerMax() { return *reinterpret_cast<int*>(0xA8B548); }
-	unsigned int& ScenarioCRC() { return *reinterpret_cast<unsigned int*>(0xA8E7A8); }
-	void* TheirSyncs() { return reinterpret_cast<void*>(0xAFA358); }
+	static_assert(offsetof(SessionClass, MPlayerMax) == 0x310); // Session_MPlayerMax, 0xA8B548
+	int& Session_MPlayerMax() { return SessionClass::Instance.MPlayerMax; }
+	unsigned int& ScenarioCRC() { return Game::ScenarioCRC; }
+	void* TheirSyncs() { return TheirSync::Array; }
 
-	bool PlayerWins() { return *reinterpret_cast<int*>(0xA8ECD0) != 0; }
-	bool PlayerLoses() { return *reinterpret_cast<bool*>(0xA83D49); }
-	bool PlayerAborts() { return *reinterpret_cast<int*>(0xA83D48) & 0xFF; }
-	bool PlayerRestarts() { return *reinterpret_cast<int*>(0x8B41C0) != 0; }
+	bool PlayerWins() { return Game::PlayerWins != 0; }
+	bool PlayerLoses() { return Game::PlayerLoses; }
+	bool PlayerAborts() { return Game::PlayerAborts; }
+	bool PlayerRestarts() { return Game::PlayerRestarts != 0; }
 
-	void Compute_Game_CRC() { reinterpret_cast<void(*)()>(0x64DAB0)(); }
+	void Compute_Game_CRC() { Game::ComputeFrameCRC(); }
 
 	int Add_Compressed_Events(void* buf, int metasize, int maxahead, int startOffset, int breakWhen, int* outCount)
 	{
-		return reinterpret_cast<int(__fastcall*)(void*, int, int, int, int, int*)>(0x64B660)(buf, metasize, maxahead, startOffset, breakWhen, outCount);
+		return EventClass::AddCompressedEvents(buf, metasize, maxahead, startOffset, breakWhen, outCount);
 	}
 
 	int Breakup_Receive_Packet(void* buf, int size)
 	{
-		return reinterpret_cast<int(__fastcall*)(void*, int)>(0x64BDD0)(buf, size);
+		return EventClass::BreakupReceivePacket(buf, size);
 	}
 
 	int Execute_DoList(int mplayerMax, int house, void* net, void* skipCrc, void* their)
 	{
-		return reinterpret_cast<int(__fastcall*)(int, int, void*, void*, void*)>(0x64C380)(mplayerMax, house, net, skipCrc, their);
+		return EventClass::ExecuteDoList(mplayerMax, house, net, skipCrc, their);
 	}
 
 	// ------------------------------------------------------------- state
@@ -289,8 +292,8 @@ namespace
 
 		// The order codec reuses unit lists it has sent before. In the lockstep this player never
 		// decoded its own; in V5 it does, so start from no reused lists, as a new game does.
-		std::memset(reinterpret_cast<void*>(0xAFA338), 0, 8 * sizeof(int)); // SendPacketTheirFrames
-		std::memset(reinterpret_cast<void*>(0xAFA42C), 0, 8 * sizeof(int)); // SendPacketMyFrames
+		std::memset(Game::Network::SendPacketTheirFrames, 0, sizeof(Game::Network::SendPacketTheirFrames));
+		std::memset(Game::Network::SendPacketMyFrames, 0, sizeof(Game::Network::SendPacketMyFrames));
 
 		V5::ApplyEngineSettings();
 
@@ -369,8 +372,7 @@ namespace
 		if (g_tailLast && now - g_tailLast < LockstepTailEveryMs)
 			return;
 		g_tailLast = now;
-		const unsigned short mySent = *reinterpret_cast<unsigned short*>(0xAFA400); // Queue_AI_Multiplayer's my_sent
-		reinterpret_cast<void(__fastcall*)(IPXManagerClass*, short)>(0x64A000)(&IPXManagerClass::Instance, (short)mySent); // Send_FrameSync
+		IPXManagerClass::SendFrameSync(&IPXManagerClass::Instance, (short)Game::Network::QueueAIMySent);
 		++g_tailSent;
 	}
 
@@ -385,7 +387,7 @@ namespace
 		// A host-clocked game's V5 datagrams arrive on the engine socket, which is read only when
 		// its window messages are handled - as WWKeyboardClass::Check (0x54F000) has them handled.
 		if (V5HostClocked::Enabled)
-			reinterpret_cast<void(__fastcall*)()>(0x5D4D50)(); // Windows_Message_Handler
+			Game::WindowsMessageHandler();
 
 		Game::CallBack();
 
@@ -586,8 +588,8 @@ namespace
 		V5::RestoreEngineSettings();
 
 		// The order codec starts again from no reused unit lists, as a new game does.
-		std::memset(reinterpret_cast<void*>(0xAFA338), 0, 8 * sizeof(int)); // SendPacketTheirFrames
-		std::memset(reinterpret_cast<void*>(0xAFA42C), 0, 8 * sizeof(int)); // SendPacketMyFrames
+		std::memset(Game::Network::SendPacketTheirFrames, 0, sizeof(Game::Network::SendPacketTheirFrames));
+		std::memset(Game::Network::SendPacketMyFrames, 0, sizeof(Game::Network::SendPacketMyFrames));
 
 		std::vector<int> others;
 		for (int i = 1; i < NodeNameType::Array.Count; ++i)
