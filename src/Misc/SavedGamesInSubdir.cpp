@@ -21,6 +21,7 @@
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 #include <Spawner/Spawner.h>
+#include <Spawner/PlayerLimit.h>
 
 #include <HouseClass.h>
 #include <LoadOptionsClass.h>
@@ -292,6 +293,9 @@ DEFINE_HOOK(0x67D2E3, SaveGame_AdditionalInfoForClient, 0x6)
 			WriteToStorage<CustomMissionID>(pStorage);
 	}
 
+	// Games of more than 20 houses: the kill and sensor side tables (PlayerLimit.cpp).
+	PlayerLimit::WriteSaveExtras(pStorage);
+
 	return 0;
 }
 
@@ -310,6 +314,8 @@ DEFINE_HOOK(0x67E4DC, LoadGame_AdditionalInfoForClient, 0x7)
 		0, 0, &pStorage)
 	))
 	{
+		PlayerLimit::ReadSaveExtras(pStorage);
+
 		if (auto id = ReadFromStorage<CustomMissionID>(pStorage))
 		{
 			int num = id->Number;
@@ -321,6 +327,11 @@ DEFINE_HOOK(0x67E4DC, LoadGame_AdditionalInfoForClient, 0x7)
 		{
 			Spawner::GetConfig()->CustomMissionID = 0;
 		}
+	}
+	else
+	{
+		Debug::Log("[PlayerLimit] the save %ls could not be opened for its side tables\n", filename);
+		PlayerLimit::ReadSaveExtras(nullptr);
 	}
 
 	return 0;

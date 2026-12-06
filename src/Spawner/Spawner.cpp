@@ -89,6 +89,7 @@ void Spawner::Init()
 
 	if (players > 8 || humans > 8)
 	{
+		PlayerLimit::PatchInlineSensorReads();
 		if (!PlayerLimit::MoveNetArrays() && humans > 8)
 			Debug::Log("[PlayerLimit] %d humans, but the network state could not be moved: expect trouble\n", humans);
 	}

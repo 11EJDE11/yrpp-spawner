@@ -46,6 +46,8 @@
 #include <StringTable.h>
 #include <Unsorted.h>
 
+#include <objidl.h>
+
 #include <algorithm>
 #include <unordered_map>
 #include <cmath>
@@ -432,6 +434,14 @@ DEFINE_HOOK(0x68754B, Read_Scenario_INI_AssignStartSpots, 0x6)
 // (IsInitiallyObserver) and the statistics left them out. The spots and the table go back too.
 DEFINE_HOOK(0x686928, Read_Scenario_INI_AssignStartSpotsAgain, 0x9)
 {
+	// The engine's house masks (alliances, who sees what, chat recipients) are 32 bits, and so are the
+	// spawner's tables for houses past the engine's arrays. No map the client offers comes near (30
+	// players, Neutral and Special; co-op maps add their enemy houses to 2 players), but say so if one does.
+	if (Spawner::Enabled && HouseClass::Array.Count > SpawnerConfig::MaxPlayers + 2)
+	{
+		Debug::Log("[PlayerLimit] WARNING: %d houses; houses past 32 are not counted in kills, sensors, beacons or chat\n", HouseClass::Array.Count);
+	}
+
 	if (!PlacedHere)
 		return 0;
 
@@ -545,6 +555,60 @@ DEFINE_HOOK(0x5C9997, MultiplayerScore_AddExtraKills, 0x6)
 	return 0;
 }
 
+// TechnoClass::Captured credits the new owner (ebp) with a kill of the captured object's old owner (eax,
+// from TechnoClass::Owner): "lea eax, [ebp + eax*4 + KilledBuildingsOfHouses]" (0x701622) or the units one
+// (0x701646), then "inc dword ptr [eax]" at 0x70164D. Victims 20-31 are counted in the side table, as above.
+DEFINE_HOOK(0x701622, TechnoClass_Captured_KillBuildings, 0x7)
+{
+	GET(HouseClass*, pNewOwner, EBP);
+	GET(int, victim, EAX);
+
+	if (victim >= 0 && victim < CountedInHouse)
+		R->EAX(&pNewOwner->KilledBuildingsOfHouses[victim]);
+	else if (int* pCount = KillCounter(ExtraBuildingsKilled, pNewOwner->ArrayIndex, victim))
+		R->EAX(pCount);
+	else
+		return 0x70164F; // no counter: skip the increment
+
+	return 0x70164D;
+}
+
+DEFINE_HOOK(0x701646, TechnoClass_Captured_KillUnits, 0x7)
+{
+	GET(HouseClass*, pNewOwner, EBP);
+	GET(int, victim, EAX);
+
+	if (victim >= 0 && victim < CountedInHouse)
+		R->EAX(&pNewOwner->KilledUnitsOfHouses[victim]);
+	else if (int* pCount = KillCounter(ExtraUnitsKilled, pNewOwner->ArrayIndex, victim))
+		R->EAX(pCount);
+	else
+		return 0x70164F;
+
+	return 0x70164D;
+}
+
+// The other two readers that sum the 20 victims: RadarClass::Draw_Names (house in eax, sum to ecx) and the
+// diplomacy dialog's row fill, RadarClass_658330 (house in ebx, sum to eax). Both get every victim; the
+// registers are left as the engine's loops leave them.
+DEFINE_HOOK(0x654269, RadarClass_DrawNames_AllKills, 0x7)
+{
+	GET(HouseClass*, pHouse, EAX);
+	R->ECX(PlayerLimit::TotalKilled(pHouse));
+	R->EAX(reinterpret_cast<DWORD>(pHouse) + 0x53E4 + 20 * 4);
+	R->Stack<int>(0x18, 0);
+	return 0x65428D;
+}
+
+DEFINE_HOOK(0x658586, RadarClass_DiplomacyRow_AllKills, 0x8)
+{
+	GET(HouseClass*, pHouse, EBX);
+	R->EAX(PlayerLimit::TotalKilled(pHouse));
+	R->EBX(reinterpret_cast<DWORD>(pHouse) + 0x53E4 + 20 * 4);
+	R->ECX(0);
+	return 0x6585A2;
+}
+
 #pragma endregion
 
 #pragma region Cell sensors
@@ -638,6 +702,283 @@ DEFINE_HOOK(0x487170, CellClass_DisguiseSensors_AddOfHouse, 0xC)
 
 DEFINE_HOOK(0x487180, CellClass_DisguiseSensors_RemOfHouse, 0xC)
 { return SensorChange(R, true, -1, 0x48718C); }
+
+// Phobos and Ares test a cell's sensors inline (YRpp's CellClass::Sensors_InclHouse, compiled in): each is
+// "cmp word ptr [cell + house*2 + 7Ch], 0" (6 bytes), which for houses 24-31 reads the disguise counts of
+// houses 0-7. In a game of more than 8 players each is replaced by a call to a stub giving the same flags
+// for the house's real count. Phobos v0.4.0.2 (the package's build): the AI attack and move script missions
+// (cloaked targets), an anim's visibility and laser trails; Ares 3.0p1: a cloaked unit's health bar.
+namespace
+{
+	unsigned short SensorScratch = 0;
+
+	unsigned short __stdcall SensorCountOf(const CellClass* pCell, int house)
+	{
+		if (house >= 0 && house < InCell)
+			return reinterpret_cast<const unsigned short*>(reinterpret_cast<const char*>(pCell) + 0x7C)[house];
+		const unsigned short* pCount = ExtraCounter(pCell, house, false, false);
+		return pCount ? *pCount : 0;
+	}
+
+	// The cell in eax, the house in ecx. Every register is kept; the flags are those of the compare.
+	__declspec(naked) void SensorCompare_CellEax_HouseEcx()
+	{
+		__asm
+		{
+			push eax
+			push ecx
+			push edx
+			push ecx
+			push eax
+			call SensorCountOf
+			mov SensorScratch, ax
+			pop edx
+			pop ecx
+			pop eax
+			cmp word ptr [SensorScratch], 0
+			ret
+		}
+	}
+
+	// The cell in ecx, the house in eax.
+	__declspec(naked) void SensorCompare_CellEcx_HouseEax()
+	{
+		__asm
+		{
+			push eax
+			push ecx
+			push edx
+			push eax
+			push ecx
+			call SensorCountOf
+			mov SensorScratch, ax
+			pop edx
+			pop ecx
+			pop eax
+			cmp word ptr [SensorScratch], 0
+			ret
+		}
+	}
+
+	struct InlineSensorRead
+	{
+		const char* Module;
+		DWORD TimeDateStamp;
+		DWORD SizeOfImage;
+		DWORD Rva;
+		BYTE Bytes[6];
+		void* Stub;
+	};
+
+	constexpr BYTE CellEaxHouseEcx[6] = { 0x66, 0x83, 0x7C, 0x48, 0x7C, 0x00 };
+	constexpr BYTE CellEcxHouseEax[6] = { 0x66, 0x83, 0x7C, 0x41, 0x7C, 0x00 };
+
+	bool SameBuild(const BYTE* pBase, DWORD stamp, DWORD size)
+	{
+		auto const pHeaders = reinterpret_cast<const IMAGE_NT_HEADERS32*>(pBase + reinterpret_cast<const IMAGE_DOS_HEADER*>(pBase)->e_lfanew);
+		return pHeaders->FileHeader.TimeDateStamp == stamp && pHeaders->OptionalHeader.SizeOfImage == size;
+	}
+}
+
+void PlayerLimit::PatchInlineSensorReads()
+{
+	const InlineSensorRead reads[] = {
+		{ "Phobos.dll", 0x697A04F6, 0x10F000, 0x34D11, {}, &SensorCompare_CellEax_HouseEcx },
+		{ "Phobos.dll", 0x697A04F6, 0x10F000, 0x4F130, {}, &SensorCompare_CellEax_HouseEcx },
+		{ "Phobos.dll", 0x697A04F6, 0x10F000, 0x731F9, {}, &SensorCompare_CellEcx_HouseEax },
+		{ "Phobos.dll", 0x697A04F6, 0x10F000, 0x74502, {}, &SensorCompare_CellEcx_HouseEax },
+		{ "Ares.dll", 0x61DAA114, 0xDB000, 0x48FD3, {}, &SensorCompare_CellEax_HouseEcx },
+	};
+
+	int patched = 0;
+	for (const auto& read : reads)
+	{
+		auto const pBase = reinterpret_cast<BYTE*>(GetModuleHandleA(read.Module));
+		const BYTE* expected = read.Stub == &SensorCompare_CellEax_HouseEcx ? CellEaxHouseEcx : CellEcxHouseEax;
+		if (!pBase || !SameBuild(pBase, read.TimeDateStamp, read.SizeOfImage) || memcmp(pBase + read.Rva, expected, 6))
+		{
+			Debug::Log("[PlayerLimit] %s: not the build whose inline sensor reads are known (0x%X); left alone\n", read.Module, read.Rva);
+			continue;
+		}
+
+		BYTE code[6] = { 0xE8, 0, 0, 0, 0, 0x90 }; // call stub; nop
+		const DWORD rel = reinterpret_cast<DWORD>(read.Stub) - (reinterpret_cast<DWORD>(pBase + read.Rva) + 5);
+		memcpy(code + 1, &rel, 4);
+
+		DWORD protect = 0;
+		VirtualProtect(pBase + read.Rva, sizeof(code), PAGE_EXECUTE_READWRITE, &protect);
+		memcpy(pBase + read.Rva, code, sizeof(code));
+		VirtualProtect(pBase + read.Rva, sizeof(code), protect, &protect);
+		FlushInstructionCache(GetCurrentProcess(), pBase + read.Rva, sizeof(code));
+		++patched;
+	}
+
+	Debug::Log("[PlayerLimit] inline sensor reads in Phobos/Ares: %d of %d go through the 32-house counts\n", patched, (int)std::size(reads));
+}
+
+#pragma endregion
+
+#pragma region Side tables in save games
+
+// The kills of houses 20-31 and the sensors of houses 24-31 live in the DLL, not in the objects the engine
+// saves, so a save game (a multiplayer save, and the checkpoints a replay seeks to) keeps them in a stream of
+// its own. Sensors are kept by cell coordinates, the cells being new objects after a load.
+namespace
+{
+	constexpr const wchar_t* ExtrasStreamName = L"SpawnerPlayerLimit";
+	constexpr uint32_t ExtrasMagic = 0x30334C50; // 'PL30'
+	constexpr uint32_t ExtrasVersion = 1;
+
+	struct ExtrasHeader
+	{
+		uint32_t Magic;
+		uint32_t Version;
+		int32_t Houses;
+		int32_t CountedInHouse;
+		int32_t InCell;
+		uint32_t Cells;
+	};
+
+	struct SavedCell
+	{
+		int16_t X, Y;
+		ExtraSensors Counts;
+	};
+
+	struct
+	{
+		bool Pending = false;
+		int UnitsKilled[MaxHouses][MaxHouses - CountedInHouse];
+		int BuildingsKilled[MaxHouses][MaxHouses - CountedInHouse];
+		std::vector<SavedCell> Cells;
+	} Loaded;
+
+	bool AnyExtras()
+	{
+		if (!CellSensors.empty())
+			return true;
+		for (int k = 0; k < MaxHouses; ++k)
+			for (int v = 0; v < MaxHouses - CountedInHouse; ++v)
+				if (ExtraUnitsKilled[k][v] || ExtraBuildingsKilled[k][v])
+					return true;
+		return false;
+	}
+}
+
+void PlayerLimit::WriteSaveExtras(IStorage* pStorage)
+{
+	if (!pStorage || !AnyExtras())
+		return;
+
+	std::vector<SavedCell> cells;
+	cells.reserve(CellSensors.size());
+	for (const auto& [pCell, counts] : CellSensors)
+		cells.push_back({ pCell->MapCoords.X, pCell->MapCoords.Y, counts });
+
+	const ExtrasHeader header { ExtrasMagic, ExtrasVersion, MaxHouses, CountedInHouse, InCell, (uint32_t)cells.size() };
+
+	IStream* pStream = nullptr;
+	if (FAILED(pStorage->CreateStream(ExtrasStreamName, STGM_WRITE | STGM_CREATE | STGM_SHARE_EXCLUSIVE, 0, 0, &pStream)) || !pStream)
+	{
+		Debug::Log("[PlayerLimit] the save's side-table stream could not be made\n");
+		return;
+	}
+
+	ULONG written = 0;
+	bool ok = SUCCEEDED(pStream->Write(&header, sizeof(header), &written)) && written == sizeof(header);
+	ok = ok && SUCCEEDED(pStream->Write(ExtraUnitsKilled, sizeof(ExtraUnitsKilled), &written)) && written == sizeof(ExtraUnitsKilled);
+	ok = ok && SUCCEEDED(pStream->Write(ExtraBuildingsKilled, sizeof(ExtraBuildingsKilled), &written)) && written == sizeof(ExtraBuildingsKilled);
+	if (ok && !cells.empty())
+	{
+		const ULONG bytes = (ULONG)(cells.size() * sizeof(SavedCell));
+		ok = SUCCEEDED(pStream->Write(cells.data(), bytes, &written)) && written == bytes;
+	}
+	pStream->Release();
+
+	Debug::Log("[PlayerLimit] saved the side tables (%u cells with sensors of houses 24+): %s\n", (unsigned)cells.size(), ok ? "ok" : "FAILED");
+}
+
+void PlayerLimit::ReadSaveExtras(IStorage* pStorage)
+{
+	// A load starts from nothing: whatever the tables held belongs to the game being left.
+	ClearKills();
+	ClearSensors();
+	Loaded.Pending = false;
+	Loaded.Cells.clear();
+
+	IStream* pStream = nullptr;
+	if (!pStorage || FAILED(pStorage->OpenStream(ExtrasStreamName, nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &pStream)) || !pStream)
+		return;
+
+	ExtrasHeader header {};
+	ULONG read = 0;
+	bool ok = SUCCEEDED(pStream->Read(&header, sizeof(header), &read)) && read == sizeof(header)
+		&& header.Magic == ExtrasMagic && header.Version == ExtrasVersion && header.Houses == MaxHouses
+		&& header.CountedInHouse == CountedInHouse && header.InCell == InCell && header.Cells <= 512u * 512u;
+	ok = ok && SUCCEEDED(pStream->Read(Loaded.UnitsKilled, sizeof(Loaded.UnitsKilled), &read)) && read == sizeof(Loaded.UnitsKilled);
+	ok = ok && SUCCEEDED(pStream->Read(Loaded.BuildingsKilled, sizeof(Loaded.BuildingsKilled), &read)) && read == sizeof(Loaded.BuildingsKilled);
+	if (ok && header.Cells)
+	{
+		Loaded.Cells.resize(header.Cells);
+		const ULONG bytes = (ULONG)(header.Cells * sizeof(SavedCell));
+		ok = SUCCEEDED(pStream->Read(Loaded.Cells.data(), bytes, &read)) && read == bytes;
+	}
+	pStream->Release();
+
+	Loaded.Pending = ok;
+	if (!ok)
+		Debug::Log("[PlayerLimit] the save's side-table stream is not readable: kills of houses 20+ and sensors of houses 24+ start empty\n");
+}
+
+void PlayerLimit::ApplyLoadedExtras()
+{
+	if (!Loaded.Pending)
+		return;
+	Loaded.Pending = false;
+
+	memcpy(ExtraUnitsKilled, Loaded.UnitsKilled, sizeof(ExtraUnitsKilled));
+	memcpy(ExtraBuildingsKilled, Loaded.BuildingsKilled, sizeof(ExtraBuildingsKilled));
+
+	CellSensors.clear();
+	for (const auto& saved : Loaded.Cells)
+	{
+		const CellStruct coords { saved.X, saved.Y };
+		if (CellClass* pCell = MapClass::Instance.TryGetCellAt(coords))
+			CellSensors[pCell] = saved.Counts;
+	}
+
+	Debug::Log("[PlayerLimit] loaded the side tables (%u cells with sensors of houses 24+)\n", (unsigned)Loaded.Cells.size());
+	Loaded.Cells.clear();
+}
+
+#pragma endregion
+
+#pragma region Session.MPlayerMax
+
+// Init_Game (0x52CA7C) sets Session.MPlayerMax from rules' [Maximums] Players (8). It sizes the game mode's
+// list of team objects (0x5D6690) and is passed to Execute_DoList, which ignores it; in a game of more
+// players it is raised to their number so nothing that reads it sees fewer players than are playing.
+DEFINE_HOOK(0x52CA7C, Init_Game_MPlayerMax, 0x6)
+{
+	GET(int, rulesMax, EDX);
+
+	if (const auto pConfig = Spawner::Enabled ? Spawner::GetConfig() : nullptr)
+	{
+		int players = 0;
+		for (const auto& player : pConfig->Players)
+		{
+			if (player.IsHuman || player.Country >= 0)
+				++players;
+		}
+		if (players > rulesMax)
+		{
+			Debug::Log("[PlayerLimit] Session.MPlayerMax %d -> %d\n", rulesMax, players);
+			R->EDX(players);
+		}
+	}
+
+	return 0;
+}
 
 #pragma endregion
 

@@ -871,7 +871,7 @@ namespace
 	void Log_Timeout(int connection_index)
 	{
 		const DWORD now = GetTickCount();
-		char peers[512] = "";
+		char peers[4096] = ""; // up to 29 peers
 		int length = 0;
 		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections) && length < static_cast<int>(sizeof(peers)) - 96; i++)
