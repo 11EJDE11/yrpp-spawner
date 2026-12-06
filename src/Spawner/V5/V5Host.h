@@ -35,6 +35,7 @@
 
 #pragma once
 
+#include <Spawner/Limits.h>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -173,11 +174,11 @@ namespace V5Host
 	bool MostPlayersSilent(int ms);
 
 	// Each house's reported frame cost (logic + drawing), in ms; -1 for one not playing or not reported.
-	void GetFrameCosts(int (&ms)[8]);
+	void GetFrameCosts(int (&ms)[Limits::MaxHouses]);
 
 	// Which house plays on each of the game's connections (peer index -> house), from the game thread
 	// once the houses exist. A HELLO is accepted only for the house of the connection it came on.
-	void SetPeerHouses(const int (&houses)[8]);
+	void SetPeerHouses(const int (&houses)[Limits::MaxPeers]);
 
 	// Messages for the debug log, drained by the game thread.
 	bool PopLogLine(std::string& out);

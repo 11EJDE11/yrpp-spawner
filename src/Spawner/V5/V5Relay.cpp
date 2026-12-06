@@ -132,7 +132,7 @@ int WINAPI V5Relay::RecvFrom(int sockfd, char* buf, size_t len, int flags, socka
 	if (payload < 0 || payload > (int)len)
 		return -1;
 
-	for (int i = 0; i < 8; ++i)
+	for (int i = 0; i < (int)std::size(ListAddress::Array); ++i)
 	{
 		if (ListAddress::Array[i].Port && ntohs(ListAddress::Array[i].Port) == fromSlot)
 		{

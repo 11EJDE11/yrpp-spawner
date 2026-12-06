@@ -25,13 +25,15 @@
 
 #pragma once
 
+#include <Spawner/Limits.h>
+
 class HouseClass;
 class IPXAddressClass;
 
 namespace SessionExt
 {
-	// The engine supports up to 8 multiplayer houses.
-	constexpr int MaxPlayers = 8;
+	// Indexed by house ID (players, then Neutral and Special).
+	constexpr int MaxPlayers = Limits::MaxHouses;
 
 	// --- Per-player out-of-sync tracking (the engine only has one global flag).
 	//     Set by the desync-detection hook and read by the dialog to colour each

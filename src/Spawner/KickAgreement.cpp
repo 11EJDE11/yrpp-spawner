@@ -94,7 +94,8 @@ namespace
 	std::vector<EventClass> History[MaxPlayers];
 
 	// Removed houses, and the last frame their orders count on.
-	int CutoffFrame[MaxPlayers] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+	int CutoffFrame[MaxPlayers];
+	const bool CutoffFrameCleared = [] { std::fill(std::begin(CutoffFrame), std::end(CutoffFrame), -1); return true; }();
 
 	// The removal being agreed on here, if any.
 	struct DecisionState

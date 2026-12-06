@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "Limits.h"
 #include "NetDiagnostics.h"
 #include "FastRetransmit.h"
 #include "PacketRedundancy.h"
@@ -67,17 +68,17 @@ namespace
 	int g_peakSentNoAck = 0, g_peakRecvAck = 0, g_peakRecvNoAck = 0;
 	// Per-peer inbound silence, by wall clock. Keyed by connection ID because
 	// Connection[] is compacted when a player leaves.
-	int   g_silenceId[8] = {};
-	int   g_lastRecvTotal[8] = {};
-	DWORD g_lastRecvTick[8] = {};
-	bool  g_peerSilent[8] = {};
+	int   g_silenceId[Limits::MaxPeers] = {};
+	int   g_lastRecvTotal[Limits::MaxPeers] = {};
+	DWORD g_lastRecvTick[Limits::MaxPeers] = {};
+	bool  g_peerSilent[Limits::MaxPeers] = {};
 
 	int SilenceSlot(int id)
 	{
-		for (int k = 0; k < 8; ++k)
+		for (int k = 0; k < Limits::MaxPeers; ++k)
 			if (g_silenceId[k] == id)
 				return k;
-		for (int k = 0; k < 8; ++k)
+		for (int k = 0; k < Limits::MaxPeers; ++k)
 			if (g_silenceId[k] == 0)
 			{
 				g_silenceId[k] = id;
@@ -135,12 +136,12 @@ namespace
 		int lost;
 		int received;
 	};
-	NoAckTracker g_noack[8] = {};
+	NoAckTracker g_noack[Limits::MaxPeers] = {};
 
 	NoAckTracker* TrackerFor(const ConnectionClass* connection)
 	{
 		NoAckTracker* freeSlot = nullptr;
-		for (int i = 0; i < 8; ++i)
+		for (int i = 0; i < Limits::MaxPeers; ++i)
 		{
 			if (g_noack[i].connection == connection)
 				return &g_noack[i];
@@ -250,7 +251,7 @@ void NetDiagnostics::Reset()
 	g_waitStarted = g_waitReported = g_waitTotal = 0;
 	g_waitCount = 0;
 	g_waitFrame = -1;
-	for (int i = 0; i < 8; ++i)
+	for (int i = 0; i < Limits::MaxPeers; ++i)
 		g_noack[i] = NoAckTracker {};
 }
 

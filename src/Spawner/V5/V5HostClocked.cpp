@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/Limits.h>
 #include "V5HostClocked.h"
 #include "V5Host.h"
 #include "V5Net.h"
@@ -659,11 +660,12 @@ void V5HostClocked::NoteHouses()
 		return false;
 	};
 
-	int houses[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+	int houses[Limits::MaxPeers];
+	std::fill(std::begin(houses), std::end(houses), -1);
 	for (const auto pHouse : HouseClass::Array)
 	{
 		const int peer = PeerOfHouse(pHouse->ArrayIndex);
-		if (peer < 0 || peer >= 8)
+		if (peer < 0 || peer >= Limits::MaxPeers)
 			continue;
 		if (pHouse != HouseClass::CurrentPlayer && !stillConnected(pHouse->ArrayIndex))
 		{
@@ -686,7 +688,7 @@ void V5HostClocked::DrainLog()
 
 namespace
 {
-	constexpr int MaxHouses = 8;
+	constexpr int MaxHouses = Limits::MaxHouses;
 	constexpr int ReportEvery = 300;   // frames between round trip reports
 	constexpr int DecideFrom = 900;    // the first frame the game master may decide on
 	constexpr double FrameMs = 1000.0 / 60;
@@ -778,7 +780,7 @@ namespace
 
 		auto& ipx = IPXManagerClass::Instance;
 		int count = 0;
-		for (int i = 0; i < (int)ipx.NumConnections && count < 8; ++i)
+		for (int i = 0; i < (int)ipx.NumConnections && count < Limits::MaxPeers; ++i)
 		{
 			FastRetransmit::PeerStats stats;
 			const auto* connection = ipx.Connection[i];
@@ -1099,7 +1101,7 @@ namespace
 
 		auto& ipx = IPXManagerClass::Instance;
 		int count = 0;
-		for (int i = 0; i < (int)ipx.NumConnections && count < 8; ++i)
+		for (int i = 0; i < (int)ipx.NumConnections && count < Limits::MaxPeers; ++i)
 		{
 			const auto* connection = ipx.Connection[i];
 			if (!connection || connection->ID < 0 || connection->ID >= MaxHouses)
@@ -1303,7 +1305,7 @@ bool V5HostClocked::HandleGlobalPacket(const ExtGlobalPacketType* packet, IPXAdd
 	if (from < 0 || from >= MaxHouses)
 		return true;
 
-	for (int i = 0; i < links.Count && i < 8; ++i)
+	for (int i = 0; i < links.Count && i < Limits::MaxPeers; ++i)
 	{
 		const int to = links.Entries[i].HouseID;
 		if (to >= 0 && to < MaxHouses)

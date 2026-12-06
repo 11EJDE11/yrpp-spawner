@@ -45,12 +45,13 @@
 
 #pragma once
 
+#include "Limits.h"
 #include <winsock.h>
 
 class PacketBundling
 {
 public:
-	static const int MaxPeers = 8;
+	static const int MaxPeers = Limits::MaxPeers;
 
 	static bool Enabled;
 

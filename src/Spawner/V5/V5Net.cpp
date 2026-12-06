@@ -22,6 +22,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <Spawner/Limits.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -273,7 +274,7 @@ namespace
 		w.U32(g_scenarioCrc);
 		w.U32(g_contentKey);
 		w.U16(g_fps);
-		const uint8_t n = (uint8_t)std::min<size_t>(g_slotHouses.size(), 8);
+		const uint8_t n = (uint8_t)std::min<size_t>(g_slotHouses.size(), Limits::MaxPlayers);
 		w.U8(n);
 		for (uint8_t i = 0; i < n; ++i)
 		{

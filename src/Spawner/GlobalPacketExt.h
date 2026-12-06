@@ -29,6 +29,8 @@
 
 #pragma once
 
+#include <Spawner/Limits.h>
+
 // Command values for the spawner's own global packets.
 //
 // The engine's native command values run up to ~0x2F. These are placed well
@@ -111,8 +113,8 @@ struct ExtGlobalPacketType
 				char HouseID;
 				unsigned short RttMs;
 				unsigned short VarMs;
-			} Entries[8];
-			unsigned short LossPermille[8]; // Entries[i]'s inbound loss since the last report, per mille
+			} Entries[Limits::MaxPeers];
+			unsigned short LossPermille[Limits::MaxPeers]; // Entries[i]'s inbound loss since the last report, per mille
 			char Pings;    // 1: measured by EXT_NET_V5_PING after the switch (the engine's own acks have stopped)
 		} Links;
 

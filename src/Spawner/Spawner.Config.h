@@ -18,6 +18,7 @@
 */
 
 #pragma once
+#include "Limits.h"
 #include <Main.h>
 
 class CCINIClass;
@@ -27,7 +28,7 @@ class SpawnerConfig
 public:
 	// Players in one game, humans and AI and spectators: [Settings] + [Other1]..[Other29], Multi1..Multi30.
 	// With Neutral and Special that is 32 houses, the most a 32-bit house mask holds.
-	static constexpr int MaxPlayers = 30;
+	static constexpr int MaxPlayers = Limits::MaxPlayers;
 
 private:
 
