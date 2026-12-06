@@ -21,6 +21,10 @@
 #include <Misc/ShroudTracker.h>
 #include <Misc/ShroudView.h>
 #include <Spawner/Spawner.h>
+#include <Spawner/PlayerLimit.h>
+#include <Utilities/Debug.h>
+#include <ColorScheme.h>
+#include <iterator>
 #include <Utilities/Macro.h>
 #include <HouseClass.h>
 #include <Unsorted.h>
@@ -164,14 +168,27 @@ DEFINE_HOOK(0x642BC3, ProgressScreenClass__GetPlayerColorSchemes, 0x5)
 		: NotAllowObserver;
 }
 
+namespace ObserverList
+{
+	void Fill();
+}
+
 // Enable observer sidebar in skirmish, and when a campaign replay is watched as a spectator
 DEFINE_HOOK(0x6A557A, SidebarClass__InitIO, 0x5)
 {
-	enum { AllowObserver = 0x6A558D, NotAllowObserver = 0x6A5830 };
+	enum { AllowObserver = 0x6A558D, NotAllowObserver = 0x6A5830, Filled = 0x6A5830 }; // 0x6A5830: pop esi, then the end
 
-	return !SessionClass::IsCampaign() || ReplaySystem::IsSpectatorPlayback()
-		? AllowObserver
-		: NotAllowObserver;
+	if (SessionClass::IsCampaign() && !ReplaySystem::IsSpectatorPlayback())
+		return NotAllowObserver;
+
+	// More than 8 players: the list is filled here, for all of them (ObserverList below).
+	if (PlayerLimit::ManyBeacons())
+	{
+		ObserverList::Fill();
+		return Filled;
+	}
+
+	return AllowObserver;
 }
 
 #pragma endregion Curent player is Observer
@@ -225,6 +242,163 @@ DEFINE_JUMP(LJMP, 0x6A9142, 0x6A915B); // SidebarClass::StripClass::AI, the comp
 DEFINE_JUMP(LJMP, 0x6A91EE, 0x6A9208); // SidebarClass::StripClass::AI, the update
 
 #pragma endregion Show house on Observer sidebar
+
+#pragma region Observer sidebar of up to 30 players
+
+// The observer sidebar's player list keeps 8 houses in SidebarClass (Houses, Kills, Units, Credits, Colors
+// and Ranks at Map+0x53AC.., 8 each, the count at 0x884CF8): SidebarClass::Init_IO fills at most 8 (and
+// then writes a 9th house over Kills[0]). In a game of more than 8 players the list lives here, 32 each:
+// Init_IO's fill (above) and StripClass::AI's per-frame refresh (0x6A904B) are done here, and the strip's
+// drawing (StripClass::Draw_It) reads these arrays, its seven array operands pointed at them. The count
+// stays the engine's, so the strip's own scrolling (it bounds every scroll by the count) reaches everyone.
+namespace ObserverList
+{
+	constexpr int Capacity = 32;
+
+	HouseClass* Houses[Capacity];
+	int Kills[Capacity];
+	int Units[Capacity];
+	int Credits[Capacity];
+	ColorScheme* Colors[Capacity];
+	int Ranks[Capacity];
+
+	int& ListCount = *reinterpret_cast<int*>(0x884CF8);
+	bool Patched = false;
+
+	// The engine's colour for a listed house (with the jumps above: the observer's own house too).
+	ColorScheme* ColorOf(HouseClass* pHouse)
+	{
+		if (pHouse->Defeated)
+			return reinterpret_cast<ColorScheme* (__fastcall*)(const char*, int)>(0x68CA50)("Grey", 1);
+		return ColorScheme::Array.GetItem(pHouse->ColorSchemeIndex);
+	}
+
+	// What StripClass::AI and Init_IO count: UnitCount + BuildingCount + InfantryCount + AircraftCount.
+	int UnitsOf(const HouseClass* pHouse)
+	{
+		const auto* p = reinterpret_cast<const char*>(pHouse);
+		return *reinterpret_cast<const int*>(p + 0x2E8) + *reinterpret_cast<const int*>(p + 0x2F0)
+			+ *reinterpret_cast<const int*>(p + 0x2F4) + *reinterpret_cast<const int*>(p + 0x2F8);
+	}
+
+	int CreditsOf(HouseClass* pHouse)
+	{
+		const int money = pHouse->Available_Money();
+		return money < 0 ? 0 : money;
+	}
+
+	// StripClass::Draw_It's reads of the arrays: each a disp32 operand holding the engine array's address.
+	struct Site { DWORD Address; DWORD Old; void* New; };
+
+	void PatchDraw()
+	{
+		if (Patched)
+			return;
+		Patched = true;
+
+		const Site sites[] = {
+			{ 0x6AA0AA, 0x884B94, Houses },
+			{ 0x6AA30A, 0x884BB4, Kills },
+			{ 0x6AA321, 0x884BD4, Units },
+			{ 0x6AA338, 0x884BF4, Credits },
+			{ 0x6AA353, 0x884C14, Colors },
+			{ 0x6AA2F0, 0x884C34, Ranks },
+			{ 0x6AA3C3, 0x884C34, Ranks },
+		};
+
+		// All checked before any is written.
+		DWORD at[std::size(sites)] = {};
+		for (size_t i = 0; i < std::size(sites); ++i)
+		{
+			const auto* code = reinterpret_cast<const BYTE*>(sites[i].Address);
+			for (int k = 2; k <= 4 && !at[i]; ++k)
+			{
+				if (*reinterpret_cast<const DWORD*>(code + k) == sites[i].Old)
+					at[i] = sites[i].Address + k;
+			}
+			if (!at[i])
+			{
+				Debug::Log("[PlayerLimit] observer sidebar: unexpected code at 0x%X, its list stays at 8\n", sites[i].Address);
+				return;
+			}
+		}
+
+		for (size_t i = 0; i < std::size(sites); ++i)
+		{
+			const DWORD value = reinterpret_cast<DWORD>(sites[i].New);
+			DWORD protect = 0;
+			VirtualProtect(reinterpret_cast<void*>(at[i]), 4, PAGE_EXECUTE_READWRITE, &protect);
+			*reinterpret_cast<DWORD*>(at[i]) = value;
+			VirtualProtect(reinterpret_cast<void*>(at[i]), 4, protect, &protect);
+		}
+		FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(0x6AA000), 0x400);
+	}
+
+	void Fill()
+	{
+		PatchDraw();
+
+		int count = 0;
+		for (auto pHouse : HouseClass::Array)
+		{
+			if (count >= Capacity)
+				break;
+			if (!pHouse || !ShowHouseOnObserverSidebar(pHouse))
+				continue;
+
+			Houses[count] = pHouse;
+			Kills[count] = PlayerLimit::TotalKilled(pHouse);
+			Units[count] = UnitsOf(pHouse);
+			Credits[count] = CreditsOf(pHouse);
+			Colors[count] = ColorOf(pHouse);
+			Ranks[count] = 0; // set only for Westwood Online games
+			++count;
+		}
+		for (int i = count; i < Capacity; ++i)
+			Houses[i] = nullptr;
+
+		ListCount = count;
+	}
+}
+
+// StripClass::AI, the observer list's refresh (the observer's own strip, at the count's read): the same
+// checks over the 32-entry list, setting AI's redraw flag ([esp+0x13]) on a change. Only once Fill has run.
+DEFINE_HOOK(0x6A904B, StripClass_AI_ObserverList, 0x5)
+{
+	using namespace ObserverList;
+
+	if (!PlayerLimit::ManyBeacons() || !Patched)
+		return 0;
+
+	bool changed = false;
+	for (int i = 0; i < ListCount && i < Capacity; ++i)
+	{
+		HouseClass* pHouse = Houses[i];
+		if (!pHouse)
+			continue;
+
+		const int kills = PlayerLimit::TotalKilled(pHouse);
+		const int units = UnitsOf(pHouse);
+		const int credits = CreditsOf(pHouse);
+		ColorScheme* const pColor = ColorOf(pHouse);
+		if (kills != Kills[i] || units != Units[i] || credits != Credits[i] || pColor != Colors[i])
+		{
+			Kills[i] = kills;
+			Units[i] = units;
+			Credits[i] = credits;
+			Colors[i] = pColor;
+			changed = true;
+		}
+	}
+
+	if (changed)
+		R->Stack8(0x13, 1);
+
+	R->EBX(0);
+	return 0x6A9251; // clears the rank refresh flag, then the redraw
+}
+
+#pragma endregion
 
 // Set observer mode after game load
 DEFINE_HOOK(0x67E720, LoadGame_After, 0x5)
