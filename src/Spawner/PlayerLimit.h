@@ -35,6 +35,14 @@ namespace PlayerLimit
 
 	// Sensor counts of houses 24-31, which CellClass has no room for.
 	void ClearSensors();
+	// Phobos and Ares read the sensors inline; in a game of more than 8 players those reads are patched to see
+	// houses 24-31 too.
+	void PatchInlineSensorReads();
+	// The side tables (kills of houses 20-31, sensors of houses 24-31) kept in save games: written with the
+	// save, read at the start of a load and put back once the map is loaded.
+	void WriteSaveExtras(struct IStorage* pStorage);
+	void ReadSaveExtras(struct IStorage* pStorage);
+	void ApplyLoadedExtras();
 
 	// Moves the engine's network state (the IPX manager's connections, the per-connection and
 	// per-house arrays) into room for 30 players. False, and nothing changed, if the game's code isn't

@@ -43,6 +43,7 @@
 #include <UI/DesyncDialog.Resource.h>
 #include <BeaconClass.h>
 #include <BeaconManagerClass.h>
+#include <CellClass.h>
 #include <EventClass.h>
 #include <FootClass.h>
 #include <HouseClass.h>
@@ -493,6 +494,25 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		Debug::Log("[NetStress] Writing the sync-debug dump from the main loop at frame %d.\n", frame);
 		EventClass::Print_CRCs_Current_Player(&event);
 		ScenarioClass::Instance->Random = random;
+	}
+
+	// SensorTestFrame=F: house 25 gets a sensor on the cell at house 0's base at frame F, live and in
+	// playback alike (so a recording plays back the same), and every 750 frames the cell's sensing by house 25
+	// is logged: after a seek past F it can only have come from the save's side tables.
+	static int sensorFrame = -2, sensorLast = -1;
+	if (sensorFrame == -2)
+		sensorFrame = GetPrivateProfileIntA("NetStress", "SensorTestFrame", -1, ".\\spawn.ini");
+	if (sensorFrame >= 0 && pPlayer && HouseClass::Array.Count > 25 && frame != sensorLast)
+	{
+		sensorLast = frame;
+		CellClass* pCell = MapClass::Instance.TryGetCellAt(HouseClass::Array.GetItem(0)->GetBaseCenter()); // the same cell in playback
+		if (pCell && frame == sensorFrame)
+			reinterpret_cast<void(__thiscall*)(CellClass*, int)>(0x487150)(pCell, 25); // Sensors_AddOfHouse
+		if (pCell && frame % 750 == 0)
+		{
+			const bool sensed = reinterpret_cast<bool(__thiscall*)(CellClass*, int)>(0x4870D0)(pCell, 25);
+			Debug::Log("[PlayerLimit] sensor test at frame %d: house 25 senses the cell: %d\n", frame, sensed ? 1 : 0);
+		}
 	}
 
 	// Beacons in a skirmish too (BeaconAll), once per frame.

@@ -391,6 +391,9 @@ DEFINE_HOOK(0x6A904B, StripClass_AI_ObserverList, 0x5)
 // Set observer mode after game load
 DEFINE_HOOK(0x67E720, LoadGame_After, 0x5)
 {
+	// The 32-house side tables, once the loaded map has its cells (PlayerLimit.cpp).
+	PlayerLimit::ApplyLoadedExtras();
+
 	ShroudView::OnGameLoaded();
 	ShroudTracker::OnGameLoaded();
 
