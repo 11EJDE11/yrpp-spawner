@@ -209,14 +209,23 @@ namespace
 		LeaveCriticalSection(&g_fileLock);
 	}
 
+	// Any length: a "sec" line lists every peer, 29 in a game of 30.
 	std::string Fmt(const char* fmt, ...)
 	{
 		char buf[2048];
 		va_list args;
 		va_start(args, fmt);
-		vsnprintf(buf, sizeof(buf), fmt, args);
+		const int needed = vsnprintf(buf, sizeof(buf), fmt, args);
 		va_end(args);
-		return buf;
+		if (needed < static_cast<int>(sizeof(buf)))
+			return buf;
+
+		std::string text(static_cast<size_t>(needed) + 1, '\0');
+		va_start(args, fmt);
+		vsnprintf(&text[0], text.size(), fmt, args);
+		va_end(args);
+		text.resize(static_cast<size_t>(needed));
+		return text;
 	}
 
 	// ------------------------------------------------------------- state from the game thread
@@ -526,7 +535,7 @@ namespace
 
 		std::vector<PeerSnap> peers;
 		auto& ipx = IPXManagerClass::Instance();
-		for (int i = 0; i < (int)ipx.NumConnections && i < 7; ++i)
+		for (int i = 0; i < (int)ipx.NumConnections; ++i)
 		{
 			FastRetransmit::PeerStats s;
 			if (ipx.Connection(i) && FastRetransmit::GetStats(ipx.Connection(i), s))

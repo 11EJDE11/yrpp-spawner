@@ -435,6 +435,14 @@ DEFINE_HOOK(0x68754B, Read_Scenario_INI_AssignStartSpots, 0x6)
 // (IsInitiallyObserver) and the statistics left them out. The spots and the table go back too.
 DEFINE_HOOK(0x686928, Read_Scenario_INI_AssignStartSpotsAgain, 0x9)
 {
+	// The engine's house masks (alliances, who sees what, chat recipients) are 32 bits, and so are the
+	// spawner's tables for houses past the engine's arrays. No map the client offers comes near (30
+	// players, Neutral and Special; co-op maps add their enemy houses to 2 players), but say so if one does.
+	if (Spawner::Enabled && HouseClass::Array.Count > SpawnerConfig::MaxPlayers + 2)
+	{
+		Debug::Log("[PlayerLimit] WARNING: %d houses; houses past 32 are not counted in kills, sensors, beacons or chat\n", HouseClass::Array.Count);
+	}
+
 	if (!PlacedHere)
 		return 0;
 
@@ -942,6 +950,35 @@ void PlayerLimit::ApplyLoadedExtras()
 
 	Debug::Log("[PlayerLimit] loaded the side tables (%u cells with sensors of houses 24+)\n", (unsigned)Loaded.Cells.size());
 	Loaded.Cells.clear();
+}
+
+#pragma endregion
+
+#pragma region Session.MPlayerMax
+
+// Init_Game (0x52CA7C) sets Session.MPlayerMax from rules' [Maximums] Players (8). It sizes the game mode's
+// list of team objects (0x5D6690) and is passed to Execute_DoList, which ignores it; in a game of more
+// players it is raised to their number so nothing that reads it sees fewer players than are playing.
+DEFINE_HOOK(0x52CA7C, Init_Game_MPlayerMax, 0x6)
+{
+	GET(int, rulesMax, EDX);
+
+	if (const auto pConfig = Spawner::Enabled ? Spawner::GetConfig() : nullptr)
+	{
+		int players = 0;
+		for (const auto& player : pConfig->Players)
+		{
+			if (player.IsHuman || player.Country >= 0)
+				++players;
+		}
+		if (players > rulesMax)
+		{
+			Debug::Log("[PlayerLimit] Session.MPlayerMax %d -> %d\n", rulesMax, players);
+			R->EDX(players);
+		}
+	}
+
+	return 0;
 }
 
 #pragma endregion
