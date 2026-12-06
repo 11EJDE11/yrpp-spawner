@@ -26,6 +26,8 @@
 //   Seed=N       seed for this player's choices, mixed with its house index
 //   EndFrame=F   send an exit at frame F, so both players stop at the same point
 //   DesyncChoice=load|continue|quit   what the game master picks in the desync dialog by itself
+//   BeaconFrame=F  beacons, from frame F (BeaconTest below); BeaconAll=1 in a skirmish places one for every
+//                house, allied to the player, to see them drawn
 //   DesyncFrame=F, DesyncHouse=N   house N draws one extra scenario random number at frame F (off unless set), which
 //                the sync CRC hashes: a control that a desync is detected and logged
 
@@ -35,8 +37,11 @@
 #include <Spawner/NetDiagnostics.h>
 #include <Spawner/PacketBundling.h>
 #include <Spawner/FastRetransmit.h>
+#include <Spawner/PlayerLimit.h>
 #include <UI/DesyncDialog.h>
 #include <UI/DesyncDialog.Resource.h>
+#include <BeaconClass.h>
+#include <BeaconManagerClass.h>
 #include <EventClass.h>
 #include <FootClass.h>
 #include <HouseClass.h>
@@ -47,6 +52,7 @@
 #include <SessionClass.h>
 #include <Unsorted.h>
 
+#include <cmath>
 #include <random>
 #include <string>
 #include <vector>
@@ -80,6 +86,8 @@ namespace NetStress
 		bool WaitQuitSilent; // the control: the quitter leaves without a word, as before
 		int SwitchHoldLate; // V5's hold before a switch from the lockstep starts this many frames late
 		bool LeaveDestruct; // the leaver quits as the in-game menu does: DESTRUCT, then EXIT
+		int BeaconFrame;
+		bool BeaconAll;
 		int SaveFrame;      // SaveName saves the game, as the in-game menu's Save does (a SAVEGAME event)
 		wchar_t SaveName[32];
 	} Config;
@@ -128,6 +136,8 @@ namespace NetStress
 		Config.LeaveDestruct = GetPrivateProfileIntA("NetStress", "LeaveDestruct", 0, path) != 0;
 		// SaveFrame=F, SaveName=N: player N saves the game at frame F, as the in-game menu's Save does.
 		Config.SaveFrame = GetPrivateProfileIntA("NetStress", "SaveFrame", 0, path);
+		Config.BeaconFrame = GetPrivateProfileIntA("NetStress", "BeaconFrame", 0, path);
+		Config.BeaconAll = GetPrivateProfileIntA("NetStress", "BeaconAll", 0, path) != 0;
 		GetPrivateProfileStringW(L"NetStress", L"SaveName", L"", Config.SaveName, (DWORD)std::size(Config.SaveName),
 			std::wstring(path, path + strlen(path)).c_str());
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
@@ -295,6 +305,118 @@ bool NetStress_LeaveSilently()
 }
 
 // Main_Loop after the message list update, outside the game logic, where clicks are handled.
+namespace NetStress
+{
+	CoordStruct BaseCoord(const HouseClass* pHouse, int dx)
+	{
+		const CellStruct cell = pHouse->GetBaseCenter();
+		return { (cell.X + dx) * 256 + 128, cell.Y * 256 + 128, 0 };
+	}
+
+	BeaconClass* OwnBeacon(int house, int slot)
+	{
+		return PlayerLimit::BeaconSlot(house, slot);
+	}
+
+	// Beacons the way a player makes them, through BeaconManagerClass, so they reach the others as the
+	// game's own beacon packets: at F the player places one at its base, at F+30 a second beside it, at
+	// F+60 it labels the first ("Beacon <house>"), at F+90 it deletes the second; at F+150 every player logs
+	// the beacons it holds: each player's house should have exactly one, labelled.
+	void BeaconTest(HouseClass* pPlayer, int frame)
+	{
+		const int start = Config.BeaconFrame;
+		if (start <= 0 || frame < start || frame > start + 150)
+			return;
+
+		auto& manager = BeaconManagerClass::Instance;
+		const int me = pPlayer->ArrayIndex;
+		const bool observer = HouseClass::IsCurrentPlayerObserver();
+		const auto select = [](BeaconClass* pBeacon)
+		{
+			if (pBeacon)
+				pBeacon->Bitfield |= static_cast<byte>(BeaconClass::Flag::Selected);
+			return pBeacon != nullptr;
+		};
+
+		if (frame == start)
+		{
+			if (Config.BeaconAll && !SessionClass::IsMultiplayer())
+			{
+				for (auto pHouse : HouseClass::Array)
+				{
+					if (!pHouse->Type->MultiplayPassive && pHouse != pPlayer)
+					{
+						pPlayer->MakeAlly(pHouse, false);
+						pHouse->MakeAlly(pPlayer, false);
+						// In a ring round the player's base, to be seen in one screen.
+						const double angle = pHouse->ArrayIndex * 6.2831853 / HouseClass::Array.Count;
+						const CellStruct base = pPlayer->GetBaseCenter();
+						const CoordStruct ring { (base.X + static_cast<int>(7 * std::cos(angle))) * 256 + 128,
+							(base.Y + static_cast<int>(7 * std::sin(angle))) * 256 + 128, 0 };
+						manager.PlaceBeacon(pHouse->ArrayIndex, ring, -1);
+						wchar_t text[32];
+						swprintf_s(text, L"Beacon %d", pHouse->ArrayIndex);
+						manager.EditBeaconMessage(text, pHouse->ArrayIndex, 0, false);
+					}
+				}
+			}
+			if (!observer)
+				manager.PlaceBeacon(me, BaseCoord(pPlayer, 0), -1);
+		}
+		else if (frame == start + 30 && !observer)
+		{
+			manager.PlaceBeacon(me, BaseCoord(pPlayer, 3), -1);
+		}
+		else if (frame == start + 60 && !observer)
+		{
+			if (select(OwnBeacon(me, 0)))
+			{
+				wchar_t text[32];
+				swprintf_s(text, L"Beacon %d", me);
+				manager.EditBeaconMessage(text, -1, -1, true);
+				OwnBeacon(me, 0)->Bitfield &= ~static_cast<byte>(BeaconClass::Flag::Selected);
+			}
+		}
+		else if (frame == start + 90 && !observer)
+		{
+			if (select(OwnBeacon(me, 1)))
+				manager.DeleteBeacon(-1, -1);
+		}
+		else if (frame == start + 150)
+		{
+			std::string line;
+			int houses = 0, right = 0;
+			for (int house = 0; house < PlayerLimit::BeaconHouses(); ++house)
+			{
+				int count = 0;
+				const BeaconClass* pFirst = nullptr;
+				for (int slot = 0; slot < 3; ++slot)
+				{
+					if (auto pBeacon = PlayerLimit::BeaconSlot(house, slot))
+					{
+						++count;
+						if (!pFirst)
+							pFirst = pBeacon;
+					}
+				}
+				if (!count)
+					continue;
+
+				wchar_t expected[32];
+				swprintf_s(expected, L"Beacon %d", house);
+				const bool ok = count == 1 && pFirst->HouseID == house && wcscmp(pFirst->Text, expected) == 0;
+				++houses;
+				right += ok ? 1 : 0;
+				char part[48];
+				sprintf_s(part, " %d:%d%s", house, count, ok ? "" : "!");
+				line += part;
+			}
+			Debug::Log("[PlayerLimit] beacon test: %d houses with beacons, %d right (one, labelled), allocated %d:%s\n",
+				houses, right, manager.AllocatedCount, line.c_str());
+		}
+	}
+}
+
 DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 {
 	using namespace NetStress;
@@ -316,6 +438,14 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		QueryPerformanceFrequency(&f);
 		QueryPerformanceCounter(&t0);
 		do { QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 1000 < (long long)ms * f.QuadPart);
+	}
+
+	// Beacons in a skirmish too (BeaconAll), once per frame.
+	static int beaconFrame = -1;
+	if (pPlayer && frame != beaconFrame && !ReplaySystem::IsPlaybackActive())
+	{
+		beaconFrame = frame;
+		BeaconTest(pPlayer, frame);
 	}
 
 	if (frame == LastFrame || !SessionClass::IsMultiplayer() || ReplaySystem::IsPlaybackActive() || !pPlayer)

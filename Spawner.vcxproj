@@ -143,6 +143,7 @@
     <ClCompile Include="$(ThisDir)\src\Spawner\ProtocolZero.Hook.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\ProtocolZero.LatencyLevel.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerColors.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Beacons.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Net.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\QuickMatch.cpp" />

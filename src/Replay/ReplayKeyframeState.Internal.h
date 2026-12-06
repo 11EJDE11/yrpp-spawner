@@ -293,6 +293,9 @@ namespace ReplaySystem::KeyframeState::Detail
 	struct SnapshotData
 	{
 		std::array<std::array<BeaconSnapshot, 3>, 8> Beacons;
+		// Houses 8 and up (games of more than 8 players), written after the rest only when there are
+		// any, so the checkpoints of 8-player games are as before.
+		std::vector<std::array<BeaconSnapshot, 3>> ExtraBeacons;
 		int ScenarioUniqueID = 0;
 		std::array<unsigned char, sizeof(Randomizer)> Random {};
 		std::vector<TechnoSnapshot> Technos;
