@@ -19,6 +19,8 @@
 
 #include <Utilities/Macro.h>
 #include <ProgressScreenClass.h>
+#include <Spawner/Limits.h>
+#include <Spawner/PlayerLimit.h>
 #include <HouseClass.h>
 #include <SessionClass.h>
 #include <Unsorted.h>
@@ -117,7 +119,7 @@ DEFINE_HOOK(0x48DAA3, NetworkCallBack_ProgressNeverBack, 0x6)
 
 	auto& screen = ProgressScreenClass::Instance;
 	const double scale = *reinterpret_cast<const double*>(reinterpret_cast<const char*>(&screen) + 0x48);
-	if (index >= 0 && index < 8 && scale * 0.01 * percent < screen.PlayerProgresses[index])
+	if (index >= 0 && index < Limits::MaxPlayers && scale * 0.01 * percent < PlayerLimit::LoadProgress(index))
 		return Skip;
 
 	return 0;

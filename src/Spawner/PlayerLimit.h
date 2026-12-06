@@ -38,4 +38,7 @@ namespace PlayerLimit
 	// what is expected.
 	bool MoveNetArrays();
 	bool NetArraysMoved();
+
+	// A player's loading progress (by place in the player list), the loading screen holding only 8.
+	double LoadProgress(int player);
 }

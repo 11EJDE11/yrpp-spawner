@@ -39,6 +39,7 @@
 #include <Utilities/Macro.h>
 
 #include <IPXManagerClass.h>
+#include <ProgressScreenClass.h>
 #include <SessionClass.h>
 #include <TheirSync.h>
 #include <Unsorted.h>
@@ -298,10 +299,15 @@ DEFINE_HOOK(0x64AD41, KickVote_Record, 0xA)
 #pragma region Loading screen
 
 // ProgressScreenClass keeps the players' loading progress in a double[8] inside the object, indexed by
-// the player's place in the player list, with the screen's other fields right behind it. In a game of
-// more than 8 players the screen shows the first 8; the others' progress isn't kept.
+// the player's place in the player list, with the screen's other fields right behind it. The screen
+// itself is given at most 8 players (it draws 8); the progress of players 8 and up is kept here. The
+// load wait (Scenario_Load_Wait) reads all of them through Progress_Left and Get_Player_Progress, which
+// are replaced, so nobody starts before the last player has loaded.
 namespace
 {
+	int ProgressPlayers = 0;               // the game's real count
+	double MoreProgress[Limits::MaxPlayers] = {};
+
 	__declspec(naked) void ProgressCallback_Return()
 	{
 		__asm
@@ -309,25 +315,72 @@ namespace
 			retn 14h
 		}
 	}
+
+	double Progress(const ProgressScreenClass* pScreen, int player)
+	{
+		if (player < 8)
+			return pScreen->PlayerProgresses[player];
+		return player < (int)std::size(MoreProgress) ? MoreProgress[player] : 0.0;
+	}
+}
+
+double PlayerLimit::LoadProgress(int player)
+{
+	return Progress(&ProgressScreenClass::Instance, player);
 }
 
 // ProgressScreenClass::Init (thiscall; the player count is the byte argument at [esp+0xC]).
 DEFINE_HOOK(0x642A60, ProgressScreenClass_Init_AtMost8, 0x5)
 {
 	GET_STACK(char, players, 0xC);
+	ProgressPlayers = players;
+	std::fill(std::begin(MoreProgress), std::end(MoreProgress), 0.0);
 	if (players > 8)
 		R->Stack<char>(0xC, 8);
 	return 0;
 }
 
-// ProgressScreenClass' progress callback (thiscall: player, two doubles; ret 0x14).
+// ProgressScreenClass' progress callback (thiscall: player, percent, ?; ret 0x14): players 8 and up here.
 DEFINE_HOOK(0x643C50, ProgressScreenClass_Progress_AtMost8, 0x6)
 {
+	GET(ProgressScreenClass*, pScreen, ECX);
 	GET_STACK(int, player, 0x4);
-	if (player < 0 || player >= 8)
-		return reinterpret_cast<DWORD>(&ProgressCallback_Return);
-	return 0;
+	GET_STACK(double, percent, 0x8);
+
+	if (player >= 0 && player < 8)
+		return 0;
+
+	if (player < (int)std::size(MoreProgress))
+		MoreProgress[player] = std::min(pScreen->MainProgress * 0.01 * percent, pScreen->MainProgress);
+
+	return reinterpret_cast<DWORD>(&ProgressCallback_Return);
 }
+
+// ProgressScreenClass_Progress_Left (0x6433D0): everyone's progress, as a fraction.
+static double __fastcall ProgressScreen_ProgressLeft(ProgressScreenClass* pThis, void*)
+{
+	const int players = std::max(ProgressPlayers, (int)pThis->TotalPlayers);
+	if (players <= 0 || pThis->MainProgress == 0.0)
+		return 0.0;
+
+	double sum = 0.0;
+	for (int i = 0; i < players; ++i)
+		sum += Progress(pThis, i);
+
+	return sum / players / pThis->MainProgress;
+}
+DEFINE_FUNCTION_JUMP(LJMP, 0x6433D0, ProgressScreen_ProgressLeft);
+
+// ProgressScreenClass::Get_Player_Progress (0x643E90).
+static double __fastcall ProgressScreen_PlayerProgress(ProgressScreenClass* pThis, void*, int player)
+{
+	const int players = std::max(ProgressPlayers, (int)pThis->TotalPlayers);
+	if (player >= players || pThis->MainProgress == 0.0)
+		return pThis->MainProgress;
+
+	return Progress(pThis, player) / pThis->MainProgress;
+}
+DEFINE_FUNCTION_JUMP(LJMP, 0x643E90, ProgressScreen_PlayerProgress);
 
 #pragma endregion
 
