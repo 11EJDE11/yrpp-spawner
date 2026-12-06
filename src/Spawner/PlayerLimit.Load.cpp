@@ -153,6 +153,12 @@ double PlayerLimit::LoadProgress(int player)
 	return Progress(&ProgressScreenClass::Instance, player);
 }
 
+void PlayerLimit::MarkMoreLoaded(double progress)
+{
+	for (int player = EngineRows; player < (int)std::size(MoreProgress); ++player)
+		MoreProgress[player] = progress;
+}
+
 // ProgressScreenClass::Init (thiscall; the player count is the byte argument at [esp+0xC]).
 DEFINE_HOOK(0x642A60, ProgressScreenClass_Init_AtMost8, 0x5)
 {
