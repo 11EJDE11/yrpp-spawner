@@ -180,6 +180,27 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		Houses[i].LoadFromINIFile(pINI, i);
 	}
 
+	// Low lag in every game of more than 8 human players, whatever the lobby's option says: the
+	// lockstep has every player wait for the slowest link and the slowest computer, and with 30 there
+	// is always one. Every player's spawner counts the same spawn.ini, so all agree. A [V5] section
+	// that turns it off (Enabled=False) still wins, for tests.
+	{
+		int humans = 0;
+		for (const auto& player : Players)
+			humans += player.IsHuman ? 1 : 0;
+
+		char v5Enabled[8] = "";
+		const bool v5TurnedOff = pINI->ReadString("V5", "Enabled", "", v5Enabled, sizeof(v5Enabled)) > 0 && !V5Enabled;
+		if (humans > 8 && !V5Enabled && !v5TurnedOff)
+		{
+			V5Enabled = true;
+			V5HostClocked = true;
+			V5Auto = true;
+			V5SmoothSwitch = true;
+			LowLagForced = true;
+		}
+	}
+
 	// Extended Options
 	{
 		Ra2Mode                  = pINI->ReadBool(pSettingsSection, "Ra2Mode", Ra2Mode);

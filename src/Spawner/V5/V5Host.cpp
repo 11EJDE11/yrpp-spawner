@@ -86,6 +86,13 @@ namespace
 	constexpr int CopySpacingMs = 6;
 	constexpr int DisconnectSeconds = 30;
 	constexpr int MinFps = 15;
+	// A game of more than 8 players doesn't slow below this for one slow computer: that player's game
+	// runs behind instead (its own orders wait longer), told after BehindNoticeSeconds and removed
+	// after BehindRemoveSeconds. With 30 players there is nearly always one slow computer.
+	constexpr int BigGamePlayers = 8;
+	constexpr int BigGameFloorFps = 45;
+	constexpr int BehindNoticeSeconds = 20;
+	constexpr int BehindRemoveSeconds = 60;
 	// How long the clock stays stopped for the players' desync panels before the sequencer decides
 	// by itself, as it did before there were panels.
 	constexpr int DesyncPauseSeconds = 180;
@@ -188,6 +195,7 @@ namespace
 		Clock::time_point RemovedToldAt {};
 		bool UnstableNotified = false;
 		bool DisconnectNotified = false;
+		bool BehindNotified = false; // a big game's notice that this computer can't keep up
 		// An UP of its echoed this sequencer's clock: it has had a DOWN from it (a takeover's hold).
 		bool EchoSeen = false;
 
@@ -1301,6 +1309,17 @@ namespace
 		}
 	}
 
+	bool BigGame()
+	{
+		return (int)g_slots.size() > BigGamePlayers;
+	}
+
+	// The lowest speed the clock goes to: in a big game, 45 fps (or the game's own speed if lower).
+	double FloorFps()
+	{
+		return BigGame() ? std::min<double>(BigGameFloorFps, g_nominalFps) : (double)MinFps;
+	}
+
 	// The game speed every player's computer can keep up with, from what each reports a frame
 	// costs it (logic + drawing, the engine's Process figure). The lockstep slows the game to the
 	// slowest player's Process before anyone falls behind; this does the same. 0 = no reports yet.
@@ -1319,7 +1338,7 @@ namespace
 				*limiting = &s;
 			}
 		}
-		return best == 0 ? 0 : std::clamp(std::floor(best), (double)MinFps, (double)g_nominalFps);
+		return best == 0 ? 0 : std::clamp(std::floor(best), FloorFps(), (double)g_nominalFps);
 	}
 
 	// What this player's computer alone could keep up with, from its reported costs; 0 = no reports.
@@ -1358,6 +1377,35 @@ namespace
 	void AdaptRate(Clock::time_point now)
 	{
 		const double fps = g_currentFps;
+
+		// A big game runs on without a computer that can't keep up at the floor: tell everyone when it
+		// is well behind, and remove it when it is a minute behind (its orders would come that late).
+		if (BigGame() && fps > 0)
+		{
+			for (auto& [house, s] : g_slots)
+			{
+				if (!s.Active() || s.DisconnectNotified)
+					continue;
+
+				const double seconds = s.Behind / fps;
+				if (seconds >= BehindRemoveSeconds)
+				{
+					LogF("House %d is %.0f s behind - removing", s.House, seconds);
+					ExitSlot(s, "was removed: their computer couldn't keep up", true, true);
+				}
+				else if (seconds >= BehindNoticeSeconds && !s.BehindNotified)
+				{
+					s.BehindNotified = true;
+					LogF("House %d is %.0f s behind", s.House, seconds);
+					AddNotice(s.Name + "'s computer can't keep up - " + std::to_string((int)seconds) + " s behind");
+				}
+				else if (seconds < 5 && s.BehindNotified)
+				{
+					s.BehindNotified = false;
+					AddNotice(s.Name + " has caught up");
+				}
+			}
+		}
 		Slot* struggling = nullptr;
 		bool allCaughtUp = true;
 
@@ -1425,7 +1473,7 @@ namespace
 		}
 		if (farBehind && target > 0 && sinceChange >= std::chrono::seconds(2))
 		{
-			const double catchUp = std::max<double>(MinFps, std::floor(target * 0.8));
+			const double catchUp = std::max<double>(FloorFps(), std::floor(target * 0.8));
 			if (fps > catchUp + 1)
 			{
 				char why[160];
@@ -1438,9 +1486,9 @@ namespace
 		if (sinceChange < std::chrono::seconds(3))
 			return;
 
-		if (struggling && fps > MinFps)
+		if (struggling && fps > FloorFps())
 		{
-			double next = std::max<double>(MinFps, std::floor(fps * 0.85));
+			double next = std::max<double>(FloorFps(), std::floor(fps * 0.85));
 			if (target > 0)
 				next = std::min(next, target);
 			char why[160];
