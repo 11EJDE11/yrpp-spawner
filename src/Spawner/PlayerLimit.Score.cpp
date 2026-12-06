@@ -249,11 +249,11 @@ namespace
 		return -notches * perNotch;
 	}
 
-	__declspec(naked) void ReturnZero16()
+	__declspec(naked) void ReturnTrue16()
 	{
 		__asm
 		{
-			xor eax, eax
+			mov eax, 1
 			retn 10h
 		}
 	}
@@ -326,5 +326,5 @@ DEFINE_HOOK(0x5C9B10, MultiplayerScore_Dialog_Wheel, 0xA)
 		ShowRows(hDlg);
 	}
 
-	return reinterpret_cast<DWORD>(&ReturnZero16);
+	return reinterpret_cast<DWORD>(&ReturnTrue16); // handled: not passed on to the game window
 }

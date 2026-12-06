@@ -142,8 +142,10 @@
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerColors.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Beacons.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Load.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Net.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Score.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Spawner\PlayerLimit.Wait.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\QuickMatch.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\RandomMap.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\Spawner.Config.cpp" />
