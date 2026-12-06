@@ -24,6 +24,12 @@ class CCINIClass;
 
 class SpawnerConfig
 {
+public:
+	// Players in one game, humans and AI and spectators: [Settings] + [Other1]..[Other29], Multi1..Multi30.
+	// With Neutral and Special that is 32 houses, the most a 32-bit house mask holds.
+	static constexpr int MaxPlayers = 30;
+
+private:
 
 	// Used to create NodeNameType
 	// The order of entries may differ from HouseConfig
@@ -60,15 +66,17 @@ class SpawnerConfig
 		int SpawnLocations;
 		double CreditsFactor;
 		int HandicapDifficulty;
-		int Alliances[8];
+		int Alliances[MaxPlayers - 1];
 
 		HouseConfig()
 			: IsObserver { false }
 			, SpawnLocations { -2 }
 			, CreditsFactor { 1.0 }
 			, HandicapDifficulty { -1 }
-			, Alliances { -1, -1, -1, -1, -1, -1, -1, -1 }
-		{ }
+		{
+			for (auto& ally : Alliances)
+				ally = -1;
+		}
 
 		void LoadFromINIFile(CCINIClass* pINI, int index);
 	};
@@ -212,10 +220,10 @@ public:
 	int  V5StartFrame;    // the lockstep runs until this frame, then host-clocked V5 takes over; 0 = from the start
 
 	// Players Options
-	PlayerConfig Players[8];
+	PlayerConfig Players[MaxPlayers];
 
 	// Houses Options
-	HouseConfig Houses[8];
+	HouseConfig Houses[MaxPlayers];
 
 	// Extended Options
 	bool Ra2Mode;

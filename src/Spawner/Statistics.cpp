@@ -80,9 +80,15 @@ DEFINE_HOOK(0x6C856C, SendStatisticsPacket_WriteStatisticsDump, 0x5)
 
 // Send AI player
 // Dont send observer
+// The packet's players go into an 8-entry array on the stack (and its per-player fields are named by one
+// digit): in a game of more than 8 players the first 8 are sent, the humans first.
 DEFINE_HOOK(0x6C73F8, SendStatisticsPacket_HouseFilter, 0x6)
 {
 	enum { Send = 0x6C7406, DontSend = 0x6C7414 };
+
+	GET_STACK(int, playerCount, STACK_OFFSET(0x83A4, -0x8378));
+	if (playerCount >= 8)
+		return DontSend;
 
 	if (IsStatisticsEnabled())
 	{

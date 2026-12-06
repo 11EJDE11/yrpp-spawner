@@ -170,7 +170,7 @@ void Spawner::AssignHouses()
 		{
 			pHouse->StartingPoint = (nSpawnLocations < 0)
 				? -2
-				: std::clamp(nSpawnLocations, 0, 7);
+				: std::clamp(nSpawnLocations, 0, SpawnerConfig::MaxPlayers - 1);
 		}
 		else
 		{

@@ -17,6 +17,8 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/PlayerLimit.h>
+#include <Spawner/Spawner.Config.h>
 #include "ReplayStatistics.h"
 #include "ReplayFile.h"
 #include "ReplaySystem.h"
@@ -305,8 +307,8 @@ namespace ReplaySystem::Statistics
 			record.Score = pHouse->PointTotal;
 			for (size_t i = 0; i < std::size(record.UnitsKilledOfHouse); ++i)
 			{
-				record.UnitsKilledOfHouse[i] = pHouse->KilledUnitsOfHouses[i];
-				record.BuildingsKilledOfHouse[i] = pHouse->KilledBuildingsOfHouses[i];
+				record.UnitsKilledOfHouse[i] = PlayerLimit::UnitsKilled(pHouse, (int)i);
+				record.BuildingsKilledOfHouse[i] = PlayerLimit::BuildingsKilled(pHouse, (int)i);
 			}
 		}
 
@@ -611,10 +613,10 @@ namespace ReplaySystem::Statistics
 				sample.ArmyValue = State.ArmyValue[static_cast<size_t>(house)];
 				sample.BuildingValue = State.BuildingValue[static_cast<size_t>(house)];
 			}
-			for (size_t victim = 0; victim < std::size(pHouse->KilledUnitsOfHouses); ++victim)
+			for (int victim = 0; victim < SpawnerConfig::MaxPlayers + 2; ++victim)
 			{
-				sample.UnitsKilled += pHouse->KilledUnitsOfHouses[victim];
-				sample.BuildingsKilled += pHouse->KilledBuildingsOfHouses[victim];
+				sample.UnitsKilled += PlayerLimit::UnitsKilled(pHouse, victim);
+				sample.BuildingsKilled += PlayerLimit::BuildingsKilled(pHouse, victim);
 			}
 			sample.UnitsLost = pHouse->TotalKilledUnits;
 			sample.BuildingsLost = pHouse->TotalKilledBuildings;
