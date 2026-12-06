@@ -174,7 +174,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 	}
 
 	// Players Options
-	for (char i = 0; i < (char)std::size(Players); ++i)
+	for (int i = 0; i < (int)std::size(Players); ++i)
 	{
 		Players[i].LoadFromINIFile(pINI, i);
 		Houses[i].LoadFromINIFile(pINI, i);
@@ -200,57 +200,49 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 	}
 }
 
-const char* PlayerSectionArray[8] = {
-	"Settings",
-	"Other1",
-	"Other2",
-	"Other3",
-	"Other4",
-	"Other5",
-	"Other6",
-	"Other7"
-};
+namespace
+{
+	// [Settings] is the local player; the others are [Other1] ... [Other29].
+	void PlayerSection(int index, char (&buffer)[16])
+	{
+		if (index == 0)
+			strcpy_s(buffer, "Settings");
+		else
+			sprintf_s(buffer, "Other%d", index);
+	}
 
-const char* MultiTagArray[8] = {
-	"Multi1",
-	"Multi2",
-	"Multi3",
-	"Multi4",
-	"Multi5",
-	"Multi6",
-	"Multi7",
-	"Multi8"
-};
+	void MultiTag(int index, char (&buffer)[16])
+	{
+		sprintf_s(buffer, "Multi%d", index + 1);
+	}
 
-const char* AlliancesSectionArray[8] = {
-	"Multi1_Alliances",
-	"Multi2_Alliances",
-	"Multi3_Alliances",
-	"Multi4_Alliances",
-	"Multi5_Alliances",
-	"Multi6_Alliances",
-	"Multi7_Alliances",
-	"Multi8_Alliances"
-};
+	void AlliancesSection(int index, char (&buffer)[24])
+	{
+		sprintf_s(buffer, "Multi%d_Alliances", index + 1);
+	}
 
-const char* AlliancesTagArray[8] = {
-	"HouseAllyOne",
-	"HouseAllyTwo",
-	"HouseAllyThree",
-	"HouseAllyFour",
-	"HouseAllyFive",
-	"HouseAllySix",
-	"HouseAllySeven",
-	"HouseAllyEight"
-};
+	// The keys a client before 30 players wrote, one per ally.
+	const char* const SpelledAllyTags[8] = {
+		"HouseAllyOne",
+		"HouseAllyTwo",
+		"HouseAllyThree",
+		"HouseAllyFour",
+		"HouseAllyFive",
+		"HouseAllySix",
+		"HouseAllySeven",
+		"HouseAllyEight"
+	};
+}
 
 void SpawnerConfig::PlayerConfig::LoadFromINIFile(CCINIClass* pINI, int index)
 {
-	if (!pINI || index >= 8)
+	if (!pINI || index < 0 || index >= SpawnerConfig::MaxPlayers)
 		return;
 
-	const char* pSection = PlayerSectionArray[index];
-	const char* pMultiTag = MultiTagArray[index];
+	char pSection[16];
+	char pMultiTag[16];
+	PlayerSection(index, pSection);
+	MultiTag(index, pMultiTag);
 
 	if (pINI->GetSection(pSection))
 	{
@@ -277,11 +269,13 @@ void SpawnerConfig::PlayerConfig::LoadFromINIFile(CCINIClass* pINI, int index)
 
 void SpawnerConfig::HouseConfig::LoadFromINIFile(CCINIClass* pINI, int index)
 {
-	if (!pINI || index >= 8)
+	if (!pINI || index < 0 || index >= SpawnerConfig::MaxPlayers)
 		return;
 
-	const char* pAlliancesSection = AlliancesSectionArray[index];
-	const char* pMultiTag = MultiTagArray[index];
+	char pAlliancesSection[24];
+	char pMultiTag[16];
+	AlliancesSection(index, pAlliancesSection);
+	MultiTag(index, pMultiTag);
 
 	this->IsObserver         = pINI->ReadBool("IsSpectator", pMultiTag, this->IsObserver);
 	this->SpawnLocations     = pINI->ReadInteger("SpawnLocations", pMultiTag, SpawnLocations);
@@ -290,7 +284,29 @@ void SpawnerConfig::HouseConfig::LoadFromINIFile(CCINIClass* pINI, int index)
 
 	if (pINI->GetSection(pAlliancesSection))
 	{
-		for (int i = 0; i < 8; i++)
-			this->Alliances[i] = pINI->ReadInteger(pAlliancesSection, AlliancesTagArray[i], this->Alliances[i]);
+		// Numbered keys, HouseAlly1 ... HouseAlly29: each the Multi index (from 0) of one ally. A client
+		// before 30 players spelled the first eight out; those are read too, after the numbered ones.
+		int count = 0;
+		auto add = [&](int ally)
+		{
+			if (ally < 0 || ally >= SpawnerConfig::MaxPlayers || ally == index || count >= (int)std::size(this->Alliances))
+				return;
+			for (int i = 0; i < count; i++)
+			{
+				if (this->Alliances[i] == ally)
+					return;
+			}
+			this->Alliances[count++] = ally;
+		};
+
+		char key[16];
+		for (int i = 1; i < SpawnerConfig::MaxPlayers; i++)
+		{
+			sprintf_s(key, "HouseAlly%d", i);
+			add(pINI->ReadInteger(pAlliancesSection, key, -1));
+		}
+
+		for (const char* const tag : SpelledAllyTags)
+			add(pINI->ReadInteger(pAlliancesSection, tag, -1));
 	}
 }

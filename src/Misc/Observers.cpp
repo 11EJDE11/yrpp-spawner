@@ -35,13 +35,16 @@ DEFINE_HOOK(0x5D69BF, MPGameMode__AssignStartingPositions_SetObserverSpawn, 0x5)
 		: 0;
 }
 
-// Skip score field for all observers
+// Skip score field for all observers, and the houses past the score table's 8 rows (MPlayerScores at
+// 0xA8D1FC, 0x70 bytes a row, Session_NumScores right behind it): a game of more than 8 players shows
+// its first 8, the humans first.
 DEFINE_HOOK(0x5C98E5, MultiplayerScore__5C98A0_SkipObserverScore, 0x6)
 {
 	enum { Skip = 0x5C9A7E, Show = 0x5C98F1 };
 
 	GET(HouseClass*, pHouse, EDI);
-	return pHouse->IsInitiallyObserver()
+	const int scores = *reinterpret_cast<const int*>(0xA8D580);
+	return pHouse->IsInitiallyObserver() || scores >= 8
 		? Skip
 		: Show;
 }
