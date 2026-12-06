@@ -204,7 +204,7 @@ bool PlayerLimit::MoveNetArrays()
 			case 0: value = moved.NewBase() + ref.Delta; break;
 			case 1: value = moved.NewBase() + moved.Elem * moved.NewCount + ref.PastEnd; break;
 			case 2: value = moved.NewBase() + ref.Delta - Session; break;
-			case 3: value = moved.NewBase() + 0x28 + IpxConnectionsBefore; break;
+			case 3: value = moved.NewBase() + IpxConnectionsBefore; break; // Debug_Print: ebx (connections, newIpx - 0x80) + (this - newIpx) lands on entry 0
 			}
 			writes.push_back({ ref.Addr + ref.Offset, 4, ref.Old, value });
 		}
