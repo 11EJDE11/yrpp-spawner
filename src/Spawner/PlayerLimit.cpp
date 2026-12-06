@@ -223,6 +223,8 @@ namespace
 	// The houses of this scenario were placed here, not by the engine: each house's cell, by house index.
 	bool PlacedHere = false;
 	std::vector<CellStruct> PlacedCells;
+	std::vector<int> PlacedSpots; // each house's StartingPoint as placed (-1 for none)
+	int PlacedTable[16];          // ScenarioClass::HouseIndices as placed
 
 	// Spawner::AssignHouses gives every spectator StartingPoint -1 (HouseClass::Observer is only one of them).
 	bool IsPlaced(const HouseClass* pHouse)
@@ -367,6 +369,9 @@ namespace
 		for (int i = 0; i < (int)std::size(table); ++i)
 			table[i] = i < count ? spotHouse[i] : -1;
 
+		static_assert(sizeof(PlacedTable) == sizeof(table));
+		memcpy(PlacedTable, table, sizeof(PlacedTable));
+		PlacedSpots.assign(HouseClass::Array.Count, -1);
 		PlacedCells.assign(HouseClass::Array.Count, CellStruct::Empty);
 		for (const auto pHouse : HouseClass::Array)
 		{
@@ -374,6 +379,7 @@ namespace
 			{
 				pHouse->StartingPoint = spotOf[pHouse->ArrayIndex];
 				PlacedCells[pHouse->ArrayIndex] = pHouse->BaseSpawnCell;
+				PlacedSpots[pHouse->ArrayIndex] = pHouse->StartingPoint;
 			}
 		}
 	}
@@ -420,6 +426,10 @@ DEFINE_HOOK(0x68754B, Read_Scenario_INI_AssignStartSpots, 0x6)
 // their starting units: the base cells were cleared in between, and the engine would also move every
 // house it can't find in the 16-entry table. When they were placed here, put them back where they were
 // instead. ecx = GameMode; skips "mov eax, [ecx]; push ebx; call [eax+84h]".
+// ScenarioClass::Read_INI has also called Spawner::AssignHouses again by now (0x68ACFF), which sets every
+// StartingPoint back to [SpawnLocations] (-2 for a random spot): GetSpawnPosition reads a spot past 16
+// from StartingPoint, so without the spots put back a human there counted as an observer
+// (IsInitiallyObserver) and the statistics left them out. The spots and the table go back too.
 DEFINE_HOOK(0x686928, Read_Scenario_INI_AssignStartSpotsAgain, 0x9)
 {
 	if (!PlacedHere)
@@ -434,7 +444,10 @@ DEFINE_HOOK(0x686928, Read_Scenario_INI_AssignStartSpotsAgain, 0x9)
 				Debug::Log("[PlayerLimit] house %d base cell %d,%d back to %d,%d\n", index, pHouse->BaseSpawnCell.X, pHouse->BaseSpawnCell.Y, PlacedCells[index].X, PlacedCells[index].Y);
 			pHouse->SetBaseSpawnCell(PlacedCells[index]);
 		}
+		if (index >= 0 && index < (int)PlacedSpots.size() && PlacedSpots[index] >= 0)
+			pHouse->StartingPoint = PlacedSpots[index];
 	}
+	memcpy(ScenarioClass::Instance->HouseIndices, PlacedTable, sizeof(PlacedTable));
 
 	return 0x686931;
 }
