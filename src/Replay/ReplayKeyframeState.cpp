@@ -24,6 +24,7 @@
 
 #include <AircraftClass.h>
 #include <BeaconManagerClass.h>
+#include <Spawner/PlayerLimit.h>
 #include <Memory.h>
 #include <AnimClass.h>
 #include <BuildingClass.h>
@@ -191,20 +192,36 @@ namespace ReplaySystem::KeyframeState
 			return false;
 
 		auto& snapshot = *this->Data;
+		// Houses 8 and up only in games of more than 8 players (PlayerLimit.Beacons.cpp).
+		const auto saveBeacon = [](Detail::BeaconSnapshot& saved, int house, int slot)
+		{
+			saved = {};
+			const auto* beacon = PlayerLimit::BeaconSlot(house, slot);
+			if (!beacon || !beacon->IsAssigned()) return false;
+			saved.Present = true;
+			saved.X = beacon->Coord.X;
+			saved.Y = beacon->Coord.Y;
+			saved.Z = beacon->Coord.Z;
+			std::copy_n(beacon->Text, saved.Text.size(), saved.Text.begin());
+			saved.Text.back() = 0;
+			return true;
+		};
 		for (size_t house = 0; house < snapshot.Beacons.size(); ++house)
 			for (size_t slot = 0; slot < snapshot.Beacons[house].size(); ++slot)
+				saveBeacon(snapshot.Beacons[house][slot], static_cast<int>(house), static_cast<int>(slot));
+		snapshot.ExtraBeacons.clear();
+		for (int house = 8; house < PlayerLimit::BeaconHouses(); ++house)
+		{
+			std::array<Detail::BeaconSnapshot, 3> row {};
+			bool any = false;
+			for (int slot = 0; slot < 3; ++slot)
+				any |= saveBeacon(row[slot], house, slot);
+			if (any)
 			{
-				auto& saved = snapshot.Beacons[house][slot];
-				saved = {};
-				const auto* beacon = BeaconManagerClass::Instance.Beacons[house][slot];
-				if (!beacon || !beacon->IsAssigned()) continue;
-				saved.Present = true;
-				saved.X = beacon->Coord.X;
-				saved.Y = beacon->Coord.Y;
-				saved.Z = beacon->Coord.Z;
-				std::copy_n(beacon->Text, saved.Text.size(), saved.Text.begin());
-				saved.Text.back() = 0;
+				snapshot.ExtraBeacons.resize(static_cast<size_t>(house - 8));
+				snapshot.ExtraBeacons.push_back(row);
 			}
+		}
 
 		snapshot.ScenarioUniqueID = ScenarioClass::Instance->UniqueID;
 
@@ -335,20 +352,27 @@ namespace ReplaySystem::KeyframeState
 		// Rebuild directly: PlaceBeacon would replay sounds, help text and network sends.
 		auto& manager = BeaconManagerClass::Instance;
 		manager.Reset();
+		const auto restoreBeacon = [&manager](const Detail::BeaconSnapshot& saved, int house, int slot)
+		{
+			auto& entry = PlayerLimit::BeaconSlot(house, slot);
+			if (!saved.Present || house >= PlayerLimit::BeaconHouses() || entry) return;
+			auto* beacon = GameCreate<BeaconClass>();
+			beacon->Coord = { saved.X, saved.Y, saved.Z };
+			beacon->HouseID = house;
+			beacon->Bitfield = static_cast<byte>(BeaconClass::Flag::Assigned);
+			std::copy(saved.Text.begin(), saved.Text.end(), beacon->Text);
+			entry = beacon;
+			++manager.AllocatedCount;
+		};
 		if (showBeacons)
+		{
 			for (size_t house = 0; house < snapshot.Beacons.size(); ++house)
 				for (size_t slot = 0; slot < snapshot.Beacons[house].size(); ++slot)
-				{
-					const auto& saved = snapshot.Beacons[house][slot];
-					if (!saved.Present) continue;
-					auto* beacon = GameCreate<BeaconClass>();
-					beacon->Coord = { saved.X, saved.Y, saved.Z };
-					beacon->HouseID = static_cast<int>(house);
-					beacon->Bitfield = static_cast<byte>(BeaconClass::Flag::Assigned);
-					std::copy(saved.Text.begin(), saved.Text.end(), beacon->Text);
-					manager.Beacons[house][slot] = beacon;
-					++manager.AllocatedCount;
-				}
+					restoreBeacon(snapshot.Beacons[house][slot], static_cast<int>(house), static_cast<int>(slot));
+			for (size_t house = 0; house < snapshot.ExtraBeacons.size(); ++house)
+				for (size_t slot = 0; slot < snapshot.ExtraBeacons[house].size(); ++slot)
+					restoreBeacon(snapshot.ExtraBeacons[house][slot], static_cast<int>(house + 8), static_cast<int>(slot));
+		}
 
 	}
 

@@ -19,7 +19,10 @@
 
 #pragma once
 
+#include <GeneralStructures.h>
+
 class HouseClass;
+class BeaconClass;
 
 // Games of up to 30 players: what the engine's fixed tables can't hold.
 namespace PlayerLimit
@@ -42,8 +45,16 @@ namespace PlayerLimit
 	// A player's loading progress (by place in the player list), the loading screen holding only 8.
 	double LoadProgress(int player);
 
-	// The beacon manager holds houses 0-7; BeaconSkip gives a hook the address that returns from a
-	// beacon function taking argBytes of arguments.
-	bool BeaconHouse(int house);
-	unsigned long BeaconSkip(int argBytes);
+	// Beacons (PlayerLimit.Beacons.cpp). In games of more than 8 players the beacon manager's table of
+	// 8 houses is replaced by one of 32: BeaconSlot is a house's slot in whichever table is in use
+	// (a null slot out of range), BeaconHouses its row count.
+	bool ManyBeacons();
+	BeaconClass*& BeaconSlot(int house, int slot);
+	int BeaconHouses();
+	// The replay hooks at Place / Delete / the beacon text call these after recording, in games of more
+	// than 8 players, and return through BeaconReturn(argBytes).
+	void BeaconPlace(int house, const CoordStruct& coord, int slot);
+	void BeaconDelete(int house, int slot);
+	void BeaconMessage(const wchar_t* pText, int house, int slot, bool broadcast);
+	unsigned long BeaconReturn(int argBytes);
 }

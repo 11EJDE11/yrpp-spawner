@@ -36,11 +36,11 @@ namespace
 	// has selected. Resolve it before writing the replay.
 	bool ResolveSelectedBeaconSlot(int& house, int& slot)
 	{
-		for (int h = 0; h < MaxHouses; ++h)
+		for (int h = 0; h < PlayerLimit::BeaconHouses(); ++h)
 		{
 			for (int s = 0; s < MaxBeaconSlots; ++s)
 			{
-				BeaconClass* pBeacon = BeaconManagerClass::Instance.Beacons[h][s];
+				BeaconClass* pBeacon = PlayerLimit::BeaconSlot(h, s);
 				if (pBeacon && pBeacon->IsSelected())
 				{
 					house = h;
@@ -57,10 +57,6 @@ namespace
 // Record beacon placement.
 DEFINE_HOOK(0x430BA0, BeaconManagerClass_Place_RecordPlacement, 0x6)
 {
-	// The beacon manager has room for houses 0-7 (PlayerLimit.Net.cpp).
-	if (!PlayerLimit::BeaconHouse(R->Stack<int>(0x4)))
-		return PlayerLimit::BeaconSkip(0x14);
-
 	if (ReplaySystem::IsRecordingActive())
 	{
 		const int house = R->Stack<int>(0x4);
@@ -73,15 +69,19 @@ DEFINE_HOOK(0x430BA0, BeaconManagerClass_Place_RecordPlacement, 0x6)
 		ReplaySystem::RecordBeaconPlace(house, coord, slot);
 	}
 
+	// More than 8 players: the beacon table of 32 houses (PlayerLimit.Beacons.cpp).
+	if (PlayerLimit::ManyBeacons())
+	{
+		PlayerLimit::BeaconPlace(R->Stack<int>(0x4), { R->Stack<int>(0x8), R->Stack<int>(0xC), R->Stack<int>(0x10) }, R->Stack<int>(0x14));
+		return PlayerLimit::BeaconReturn(0x14);
+	}
+
 	return 0;
 }
 
 // Record beacon deletion.
 DEFINE_HOOK(0x4311C0, BeaconPlacement_Delete_RecordDeletion, 0x6)
 {
-	if (R->Stack<int>(0x4) != -1 && !PlayerLimit::BeaconHouse(R->Stack<int>(0x4)))
-		return PlayerLimit::BeaconSkip(8);
-
 	if (ReplaySystem::IsRecordingActive())
 	{
 		int house = R->Stack<int>(0x4);
@@ -95,6 +95,12 @@ DEFINE_HOOK(0x4311C0, BeaconPlacement_Delete_RecordDeletion, 0x6)
 			ReplaySystem::RecordBeaconDelete(house, slot);
 	}
 
+	if (PlayerLimit::ManyBeacons())
+	{
+		PlayerLimit::BeaconDelete(R->Stack<int>(0x4), R->Stack<int>(0x8));
+		return PlayerLimit::BeaconReturn(8);
+	}
+
 	return 0;
 }
 
@@ -102,15 +108,12 @@ DEFINE_HOOK(0x4311C0, BeaconPlacement_Delete_RecordDeletion, 0x6)
 // remote-applied text.
 DEFINE_HOOK(0x431450, BeaconPlacement_Message_RecordText, 0x6)
 {
-	if (R->Stack<int>(0x8) != -1 && !PlayerLimit::BeaconHouse(R->Stack<int>(0x8)))
-		return PlayerLimit::BeaconSkip(0x10);
-
 	if (ReplaySystem::IsRecordingActive())
 	{
 		const wchar_t* text = R->Stack<const wchar_t*>(0x4);
 		int house = R->Stack<int>(0x8);
 		int slot = R->Stack<int>(0xC);
-		const int broadcast = R->Stack<int>(0x10);
+		const int broadcast = R->Stack<BYTE>(0x10); // a bool argument: its other bytes are not set
 
 		bool shouldRecord = broadcast != 0 || house != -1 || slot != -1;
 		// Committed local text still needs its concrete beacon slot.
@@ -119,6 +122,12 @@ DEFINE_HOOK(0x431450, BeaconPlacement_Message_RecordText, 0x6)
 
 		if (shouldRecord)
 			ReplaySystem::RecordBeaconText(house, slot, text);
+	}
+
+	if (PlayerLimit::ManyBeacons())
+	{
+		PlayerLimit::BeaconMessage(R->Stack<const wchar_t*>(0x4), R->Stack<int>(0x8), R->Stack<int>(0xC), R->Stack<BYTE>(0x10) != 0);
+		return PlayerLimit::BeaconReturn(0x10);
 	}
 
 	return 0;

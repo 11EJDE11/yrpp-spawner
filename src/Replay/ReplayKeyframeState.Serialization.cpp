@@ -20,6 +20,7 @@
 #include "ReplayKeyframeState.h"
 #include "ReplayKeyframeState.Internal.h"
 #include "ReplayCheckpointCodec.h"
+#include "ReplayFormat.h"
 
 template<typename A> void Visit(A& a, PriorityQueueClassNode& v)
 { Replay::CheckpointCodec::Fields(a, v.MapCoord.X, v.MapCoord.Y, v.Score); }
@@ -138,6 +139,8 @@ namespace ReplaySystem::KeyframeState
 	{
 		Replay::CheckpointCodec::Writer writer;
 		Detail::Visit(writer, *Data);
+		if (!Data->ExtraBeacons.empty())
+			Replay::CheckpointCodec::Value(writer, Data->ExtraBeacons);
 		if (!writer.Good) return false;
 		bytes = std::move(writer.Bytes);
 		return true;
@@ -148,7 +151,10 @@ namespace ReplaySystem::KeyframeState
 		Replay::CheckpointCodec::Reader reader { bytes };
 		auto data = std::make_unique<Detail::SnapshotData>();
 		Detail::Visit(reader, *data);
+		if (reader.Good && reader.Position != bytes.size())
+			Replay::CheckpointCodec::Value(reader, data->ExtraBeacons);
 		if (!reader.Good || reader.Position != bytes.size() || data->ScenarioUniqueID < 0) return false;
+		if (data->ExtraBeacons.size() > static_cast<size_t>(Replay::MaxHouses - 8)) return false;
 		int next1 = 0, next2 = 0;
 		std::memcpy(&next1, data->Random.data() + offsetof(Randomizer, Next1), sizeof(next1));
 		std::memcpy(&next2, data->Random.data() + offsetof(Randomizer, Next2), sizeof(next2));
@@ -159,10 +165,17 @@ namespace ReplaySystem::KeyframeState
 					|| queue.CellFlagBits.size() != (static_cast<size_t>(queue.CellFlagCount) + 7) / 8) return false;
 		for (const auto& state : data->LocomotorResetStates)
 			if (state.Kind > Detail::LocomotorResetStateKind::RocketTrailerTimer) return false;
+		const auto badBeacon = [](const Detail::BeaconSnapshot& beacon)
+		{
+			return beacon.Present && (beacon.X < 0 || beacon.X >= 512 * 256
+				|| beacon.Y < 0 || beacon.Y >= 512 * 256 || beacon.Text.back() != 0);
+		};
+		for (const auto& house : data->ExtraBeacons)
+			for (const auto& beacon : house)
+				if (badBeacon(beacon)) return false;
 		for (const auto& house : data->Beacons)
 			for (const auto& beacon : house)
-				if (beacon.Present && (beacon.X < 0 || beacon.X >= 512 * 256
-					|| beacon.Y < 0 || beacon.Y >= 512 * 256 || beacon.Text.back() != 0)) return false;
+				if (badBeacon(beacon)) return false;
 		Data = std::move(data);
 		return true;
 	}

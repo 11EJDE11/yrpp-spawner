@@ -218,8 +218,9 @@ namespace Replay
 	constexpr size_t SideChannelTextLength = 128; // matches BeaconClass::Text, and fits a chat line
 	constexpr size_t SideChannelNameLength = 24;
 	constexpr int32_t SideChannelMaxEventsPerFrame = 64; // bound for playback parsing
-	// BeaconManagerClass::Beacons is [8][3].
-	constexpr int MaxHouses = 8;
+	// Houses a side-channel record may name: the 32 of a game of up to 30 players (house IDs are
+	// varints on disk, so 8-player replays are unchanged). Each has 3 beacons.
+	constexpr int MaxHouses = 32;
 	constexpr int MaxBeaconSlots = 3;
 	// The cell grid is a fixed 512x512, at 256 leptons per cell.
 	constexpr int32_t MaxMapLeptonCoord = 512 * 256;
