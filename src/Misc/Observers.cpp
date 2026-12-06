@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Misc/TeamColors.h>
 #include <Replay/ReplaySystem.h>
 #include <Misc/ShroudTracker.h>
 #include <Misc/ShroudView.h>
@@ -393,6 +394,7 @@ DEFINE_HOOK(0x67E720, LoadGame_After, 0x5)
 {
 	// The 32-house side tables, once the loaded map has its cells (PlayerLimit.cpp).
 	PlayerLimit::ApplyLoadedExtras();
+	TeamColors::AfterLoad();
 
 	ShroudView::OnGameLoaded();
 	ShroudTracker::OnGameLoaded();

@@ -215,6 +215,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		WriteStatistics          = pINI->ReadBool(pSettingsSection, "WriteStatistics", WriteStatistics);
 		AINamesByDifficulty      = pINI->ReadBool(pSettingsSection, "AINamesByDifficulty", AINamesByDifficulty);
 		ContinueWithoutHumans    = pINI->ReadBool(pSettingsSection, "ContinueWithoutHumans", ContinueWithoutHumans);
+		TeamColors               = pINI->ReadBool(pSettingsSection, "TeamColors", TeamColors);
 		DefeatedBecomesObserver  = pINI->ReadBool(pSettingsSection, "DefeatedBecomesObserver", DefeatedBecomesObserver);
 		Observer_ShowAIOnSidebar = pINI->ReadBool(pSettingsSection, "Observer.ShowAIOnSidebar", Observer_ShowAIOnSidebar);
 		Observer_ShowProduction  = pINI->ReadBool(pSettingsSection, "Observer.ShowProduction", Observer_ShowProduction);

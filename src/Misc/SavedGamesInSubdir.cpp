@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Misc/TeamColors.h>
 #include <Main.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
@@ -295,6 +296,7 @@ DEFINE_HOOK(0x67D2E3, SaveGame_AdditionalInfoForClient, 0x6)
 
 	// Games of more than 20 houses: the kill and sensor side tables (PlayerLimit.cpp).
 	PlayerLimit::WriteSaveExtras(pStorage);
+	TeamColors::AfterSave();
 
 	return 0;
 }

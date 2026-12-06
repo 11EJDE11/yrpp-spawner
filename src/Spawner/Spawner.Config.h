@@ -235,6 +235,7 @@ public:
 	bool WriteStatistics;
 	bool AINamesByDifficulty;
 	bool ContinueWithoutHumans;
+	bool TeamColors;      // start with team colours on (each enemy team in one colour)
 	bool DefeatedBecomesObserver;
 	bool Observer_ShowAIOnSidebar;
 	// What a selected factory is building - both queues of a construction yard, with progress,
@@ -402,6 +403,7 @@ public:
 		, WriteStatistics { false }
 		, AINamesByDifficulty { false }
 		, ContinueWithoutHumans { false }
+		, TeamColors { false }
 		, DefeatedBecomesObserver { false }
 		, Observer_ShowAIOnSidebar { false }
 		, Observer_ShowProduction { true }
