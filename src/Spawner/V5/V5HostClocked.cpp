@@ -976,7 +976,7 @@ namespace
 			lessDelay ? "switch (less delay)" : lessWaiting ? "switch (less waiting)" : "stay");
 		for (int h : houses)
 		{
-			char row[160] = "";
+			char row[1024] = ""; // up to 29 links
 			int len = 0;
 			for (int i : houses)
 				if (i != h && len < (int)sizeof(row) - 24)
@@ -1180,7 +1180,7 @@ namespace
 		{
 			for (int h : houses)
 			{
-				char row[160] = "";
+				char row[1024] = ""; // up to 29 links
 				int len = 0;
 				for (int i : houses)
 					if (i != h && len < (int)sizeof(row) - 24)

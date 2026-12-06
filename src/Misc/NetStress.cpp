@@ -467,6 +467,19 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 	auto const pPlayer = HouseClass::CurrentPlayer;
 	const int frame = Unsorted::CurrentFrame;
 
+	// MPDebug=1: the multiplayer debug panel on (as -MPDEBUG and its hotkey), for watching a rig game.
+	static int mpDebug = -1;
+	if (mpDebug < 0)
+	{
+		mpDebug = GetPrivateProfileIntA("NetStress", "MPDebug", 0, ".\\spawn.ini");
+		if (mpDebug > 0)
+		{
+			*reinterpret_cast<bool*>(0xA8B8B4) = true; // EnableMultiplayerDebug
+			*reinterpret_cast<bool*>(0xA8B8B5) = true; // DrawMPDebugStats
+			Debug::Log("[NetStress] MP debug panel on.\n");
+		}
+	}
+
 	// A slow PC: spin inside the timed part of the frame, so the engine counts it as processing.
 	if (Config.BusyMs > 0 && frame >= Config.BusyFrom && frame <= Config.BusyTo && SessionClass::IsMultiplayer())
 	{
