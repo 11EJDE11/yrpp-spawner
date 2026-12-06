@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <IPXManagerClass.h>
 #include "NetHack.h"
 #include "Spawner.h"
 #include "V5/V5.h"
@@ -323,9 +324,12 @@ DEFINE_HOOK(0x69B01A, SessionClass_Callback_NoProgressWaitOnLoad, 0x5)
 {
 	enum { SkipWait = 0x69B148 };
 
-	return Spawner::Enabled && Spawner::GetConfig()->LoadSaveGame
-		? SkipWait
-		: 0;
+	if (Spawner::Enabled && Spawner::GetConfig()->LoadSaveGame)
+		return SkipWait;
+
+	// Covers "mov ecx, offset Ipx" (5 bytes), which a 30-player game moves: load it here.
+	R->ECX(&IPXManagerClass::Instance());
+	return 0x69B01F;
 }
 
 #pragma endregion

@@ -1522,7 +1522,7 @@ bool KickAgreement::Handle_Votes()
 	// player's own included. The engine removes a house once every other player has voted, each machine
 	// at its own frame and without telling the others; the one voted out removes everyone else. Here the
 	// same count asks for a removal everyone agrees on instead.
-	const int* const votes = SessionClass::Instance.KickVotes;
+	const int* const votes = SessionClass::KickVotes();
 	auto& players = NodeNameType::Array;
 	const int needed = players.Count - 1;
 	const DWORD now = GetTickCount();
@@ -1531,7 +1531,7 @@ bool KickAgreement::Handle_Votes()
 	{
 		const NodeNameType* const node = players[i];
 		const int house = node ? node->HouseIndex : -1;
-		if (!Valid_House(house) || votes[house] < needed || CutoffFrame[house] >= 0)
+		if (!Valid_House(house) || house >= SessionClass::KickVotesCount || votes[house] < needed || CutoffFrame[house] >= 0)
 			continue;
 
 		if (house == Me())

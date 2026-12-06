@@ -36,7 +36,8 @@
 class FrameGate
 {
 public:
-	static const int MaxPeers = sizeof(TheirSync::Array) / sizeof(TheirSync);
+	// Room for this many connections; TheirSync::Count says how many the engine has.
+	static const int MaxPeers = 32;
 
 	static bool Enabled;
 

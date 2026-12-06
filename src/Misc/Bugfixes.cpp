@@ -139,9 +139,8 @@ DEFINE_HOOK(0x5DA750, DestroyConnection_ClearKickVotes, 0x6)
 			error ? "lost its connection" : "left the game", Unsorted::CurrentFrame);
 	}
 
-	auto& session = SessionClass::Instance;
-	std::fill(std::begin(session.KickVotes), std::end(session.KickVotes), 0);
-	std::fill(std::begin(session.KickVoters), std::end(session.KickVoters), -1);
+	std::fill_n(SessionClass::KickVotes(), SessionClass::KickVotesCount, 0);
+	std::fill_n(SessionClass::KickVoters(), SessionClass::KickVotesCount * 8, -1);
 	return 0;
 }
 

@@ -32,4 +32,10 @@ namespace PlayerLimit
 
 	// Sensor counts of houses 24-31, which CellClass has no room for.
 	void ClearSensors();
+
+	// Moves the engine's network state (the IPX manager's connections, the per-connection and
+	// per-house arrays) into room for 30 players. False, and nothing changed, if the game's code isn't
+	// what is expected.
+	bool MoveNetArrays();
+	bool NetArraysMoved();
 }

@@ -47,9 +47,14 @@ DEFINE_PATCH_TYPED(DWORD, 0x542810, 462 /* 432 */); // frame sync packets per se
 
 DEFINE_HOOK(0x55F667, MPDebugPrint_DrawEventQueueDelay, 0x5)
 {
+	enum { AfterLoadIpx = 0x55F66C };
+
+	// This hook covers "mov ecx, offset Ipx" (5 bytes), which a 30-player game moves: load it here.
+	R->ECX(&IPXManagerClass::Instance());
+
 	const auto delay = *reinterpret_cast<const int*>(0x8373A0);
 	if (delay == -1)
-		return 0;
+		return AfterLoadIpx;
 
 	Point2D result;
 	const Point2D location { 0, 392 };
@@ -58,7 +63,7 @@ DEFINE_HOOK(0x55F667, MPDebugPrint_DrawEventQueueDelay, 0x5)
 		location, ColorScheme::Array[ColorScheme::Grey], nullptr,
 		TextPrintType::Efnt | TextPrintType::NoShadow, delay / 1000.0);
 
-	return 0;
+	return AfterLoadIpx;
 }
 DEFINE_JUMP(LJMP, 0x55F1F8, 0x55F280); // Draw the event queue delay inside the panel, after its background and LNFT.
 

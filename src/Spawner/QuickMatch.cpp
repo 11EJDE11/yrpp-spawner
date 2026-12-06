@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <IPXManagerClass.h>
 #include "Spawner.h"
 #include <Utilities/Macro.h>
 
@@ -54,10 +55,14 @@ DEFINE_HOOK(0x64B156, ModeLessDialog_64AE50_HideName, 0x9)
 	return 0x64B156 + 0x9;
 }
 
-DEFINE_HOOK(0x648EA8, WaitForPlayers_HideName, 0x6)
+// Covers "mov ecx, offset Ipx" (5 bytes), which a 30-player game moves: load it here.
+DEFINE_HOOK(0x648EA8, WaitForPlayers_HideName, 0x5)
 {
 	if ((Spawner::Enabled && Spawner::GetConfig()->QuickMatch) == false)
-		return 0;
+	{
+		R->ECX(&IPXManagerClass::Instance());
+		return 0x648EAD;
+	}
 
 	R->EAX(QuickMatch::PlayerString);
 	return 0x648EB3;
