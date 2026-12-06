@@ -46,9 +46,9 @@ void SendStatisticsOnNetworkAbort()
 	if (!IsStatisticsEnabled() && SessionClass::Instance.GameMode != GameMode::Internet)
 		return;
 
-	*reinterpret_cast<int*>(0xB0BD78) = 1; // ConnectionLost
-	reinterpret_cast<void(__fastcall*)()>(0x6C8820)(); // Register_Game_End_Time
-	reinterpret_cast<void(__fastcall*)()>(0x6C6F50)(); // Send_Statistics_Packet
+	Game::Network::ConnectionLost = 1;
+	Game::RegisterGameEndTime();
+	Game::SendStatisticsPacket();
 }
 
 // Write stats.dmp

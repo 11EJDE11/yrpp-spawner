@@ -206,7 +206,7 @@ namespace
 
 	void PumpWhileStopping()
 	{
-		reinterpret_cast<void(__fastcall*)()>(0x5D4D50)(); // Windows_Message_Handler
+		Game::WindowsMessageHandler();
 		Game::CallBack();
 		V5HostClocked::DrainLog();
 		Sleep(5);
