@@ -1465,6 +1465,31 @@ static __declspec(naked) void Network_64B410_GiveUp()
 	}
 }
 
+bool KickAgreement::Applies()
+{
+	return Applicable();
+}
+
+// Wait_For_Players' first wait, at the start of the game: when it times out on a player (one whose
+// game closed between loading and the first frame) the engine shows "Other system not responding"
+// and ends the game for everyone. Here it goes the way of every later wait instead: the player who
+// can't be heard is removed by agreement and the game goes on. 0x649237 is
+// `mov eax, [esp+18h]; test eax, eax` (first_time); 0x649243 is the later waits' timeout path.
+DEFINE_HOOK(0x649237, WaitForPlayers_FirstWaitTimeout_RemoveByAgreement, 0x6)
+{
+	enum { LaterWaitsPath = 0x649243 };
+
+	GET_STACK(int, first_time, 0x18);
+	if (first_time && Spawner::Enabled && KickAgreement::Applies())
+	{
+		Debug::Log("[KickAgreement] The first wait timed out at frame %d: removing by agreement, not ending the game.\n",
+			Unsorted::CurrentFrame);
+		return LaterWaitsPath;
+	}
+
+	return 0;
+}
+
 DEFINE_HOOK(0x64B472, Network_64B410_AgreeOnKick, 0x6)
 {
 	enum { KeepWaiting = 0x64B480 };

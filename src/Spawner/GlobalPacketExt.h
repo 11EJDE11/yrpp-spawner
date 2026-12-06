@@ -53,6 +53,7 @@ enum ExtNetCommandType : int
 	EXT_NET_DESYNC_RESUME    = 0xEC, // A player has the decision to continue and resumes; it will no longer leave from the dialog.
 	EXT_NET_V5_LINKS         = 0xED, // A player's measured round trips to the others, for choosing a host-clocked game's host.
 	EXT_NET_V5_PING          = 0xEE, // Host-clocked: a player's ping to the others (Echo 0) and their answer (Echo 1).
+	EXT_NET_LOAD_WATCH       = 0xEF, // The game master on the loading screen: a player's countdown, its end (recovered) or the drop.
 };
 
 #pragma pack(push, 1)
@@ -127,6 +128,16 @@ struct ExtGlobalPacketType
 			unsigned int SentMs; // its timeGetTime when it sent the ping
 			short ProcessMs;     // Echo 0: the pinging player's frame cost (MPDEBUG's Process), 0 = not known yet
 		} Ping;
+
+		// The loading screen's watch (LoadWatch): sent by the game master to every player.
+		struct
+		{
+			char Kind;       // 1: countdown, 2: recovered (the countdown is off), 3: dropped
+			char TargetID;   // the house it is about
+			char Seconds;    // Kind 1: seconds left
+			char Reason;     // Kind 1: 1 its loading stopped, 2 nothing heard from it
+			char FromID;     // the sending house
+		} LoadWatch;
 
 		// Forces the whole struct to the engine's GlobalPacketType size so the
 		// IPX layer treats it identically.

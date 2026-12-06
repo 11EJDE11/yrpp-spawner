@@ -124,6 +124,7 @@
     <ClCompile Include="$(ThisDir)\src\Spawner\CustomMixes.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\FrameGate.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\KickAgreement.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Spawner\LoadWatch.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\V5\V5.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\V5\V5Host.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\V5\V5HostClocked.cpp" />
@@ -217,6 +218,7 @@
     <ClInclude Include="$(ThisDir)\src\Spawner\FrameGate.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\GlobalPacketExt.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\KickAgreement.h" />
+    <ClInclude Include="$(ThisDir)\src\Spawner\LoadWatch.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\V5\V5.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\V5\V5Host.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\V5\V5HostClocked.h" />
