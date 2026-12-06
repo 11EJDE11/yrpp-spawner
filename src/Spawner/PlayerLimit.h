@@ -41,4 +41,9 @@ namespace PlayerLimit
 
 	// A player's loading progress (by place in the player list), the loading screen holding only 8.
 	double LoadProgress(int player);
+
+	// The beacon manager holds houses 0-7; BeaconSkip gives a hook the address that returns from a
+	// beacon function taking argBytes of arguments.
+	bool BeaconHouse(int house);
+	unsigned long BeaconSkip(int argBytes);
 }

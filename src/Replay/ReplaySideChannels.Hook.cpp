@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/PlayerLimit.h>
 #include "ReplaySystem.h"
 #include "ReplayFormat.h"
 
@@ -56,6 +57,10 @@ namespace
 // Record beacon placement.
 DEFINE_HOOK(0x430BA0, BeaconManagerClass_Place_RecordPlacement, 0x6)
 {
+	// The beacon manager has room for houses 0-7 (PlayerLimit.Net.cpp).
+	if (!PlayerLimit::BeaconHouse(R->Stack<int>(0x4)))
+		return PlayerLimit::BeaconSkip(0x14);
+
 	if (ReplaySystem::IsRecordingActive())
 	{
 		const int house = R->Stack<int>(0x4);
@@ -74,6 +79,9 @@ DEFINE_HOOK(0x430BA0, BeaconManagerClass_Place_RecordPlacement, 0x6)
 // Record beacon deletion.
 DEFINE_HOOK(0x4311C0, BeaconPlacement_Delete_RecordDeletion, 0x6)
 {
+	if (R->Stack<int>(0x4) != -1 && !PlayerLimit::BeaconHouse(R->Stack<int>(0x4)))
+		return PlayerLimit::BeaconSkip(8);
+
 	if (ReplaySystem::IsRecordingActive())
 	{
 		int house = R->Stack<int>(0x4);
@@ -94,6 +102,9 @@ DEFINE_HOOK(0x4311C0, BeaconPlacement_Delete_RecordDeletion, 0x6)
 // remote-applied text.
 DEFINE_HOOK(0x431450, BeaconPlacement_Message_RecordText, 0x6)
 {
+	if (R->Stack<int>(0x8) != -1 && !PlayerLimit::BeaconHouse(R->Stack<int>(0x8)))
+		return PlayerLimit::BeaconSkip(0x10);
+
 	if (ReplaySystem::IsRecordingActive())
 	{
 		const wchar_t* text = R->Stack<const wchar_t*>(0x4);

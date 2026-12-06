@@ -448,3 +448,62 @@ DEFINE_HOOK(0x64C10D, BreakupReceivePacket_ReuseIndex, 0x6)
 }
 
 #pragma endregion
+
+#pragma region Beacons
+
+// BeaconManagerClass keeps 3 beacons for each of 8 houses (Beacons[8][3] at 0x89C3B0, its count and art
+// right behind), indexed by house with no check: a beacon placed, deleted or labelled for house 8 or up
+// would write past the table. Those houses don't get beacons.
+namespace
+{
+	bool BeaconHouseInRange(int house)
+	{
+		return house >= 0 && house < 8;
+	}
+
+	__declspec(naked) void Beacon_Return8()
+	{
+		__asm
+		{
+			xor eax, eax
+			retn 8
+		}
+	}
+
+	__declspec(naked) void Beacon_Return10()
+	{
+		__asm
+		{
+			xor eax, eax
+			retn 10h
+		}
+	}
+
+	__declspec(naked) void Beacon_Return14()
+	{
+		__asm
+		{
+			retn 14h
+		}
+	}
+}
+
+bool PlayerLimit::BeaconHouse(int house)
+{
+	return BeaconHouseInRange(house);
+}
+
+DWORD PlayerLimit::BeaconSkip(int argBytes)
+{
+	switch (argBytes)
+	{
+	case 8: return reinterpret_cast<DWORD>(&Beacon_Return8);
+	case 0x10: return reinterpret_cast<DWORD>(&Beacon_Return10);
+	default: return reinterpret_cast<DWORD>(&Beacon_Return14);
+	}
+}
+
+// The hooks are ReplaySideChannels.Hook.cpp's, at the same addresses: Place 0x430BA0, Delete 0x4311C0,
+// the beacon text 0x431450.
+
+#pragma endregion
