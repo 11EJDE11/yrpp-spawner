@@ -42,6 +42,9 @@ namespace PlayerLimit
 	bool MoveNetArrays();
 	bool NetArraysMoved();
 
+	// Who voted to kick each house (32 a house; the engine's table holds 8): cleared when votes start over.
+	void ClearKickVoters();
+
 	// A player's loading progress (by place in the player list), the loading screen holding only 8.
 	double LoadProgress(int player);
 

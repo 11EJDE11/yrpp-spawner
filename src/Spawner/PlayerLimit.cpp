@@ -423,7 +423,8 @@ DEFINE_HOOK(0x68754B, Read_Scenario_INI_AssignStartSpots, 0x6)
 }
 
 // split_from_Read_Scenario_INI asks GameMode to place the houses again (vtable +0x84) before it makes
-// their starting units: the base cells were cleared in between, and the engine would also move every
+// their starting units: the base cells were cleared in between (and the houses may have been made
+// again, through ScenarioClass::Read_INI, with StartingPoint -2), and the engine would also move every
 // house it can't find in the 16-entry table. When they were placed here, put them back where they were
 // instead. ecx = GameMode; skips "mov eax, [ecx]; push ebx; call [eax+84h]".
 // ScenarioClass::Read_INI has also called Spawner::AssignHouses again by now (0x68ACFF), which sets every
