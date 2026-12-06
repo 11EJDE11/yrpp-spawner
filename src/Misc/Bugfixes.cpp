@@ -142,7 +142,7 @@ DEFINE_HOOK(0x5DA750, DestroyConnection_ClearKickVotes, 0x6)
 	}
 
 	std::fill_n(SessionClass::KickVotes(), SessionClass::KickVotesCount, 0);
-	std::fill_n(SessionClass::KickVoters(), SessionClass::KickVotesCount * 8, -1);
+	PlayerLimit::ClearKickVoters();
 	return 0;
 }
 
