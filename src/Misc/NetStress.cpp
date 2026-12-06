@@ -49,6 +49,7 @@
 #include <IPXConnClass.h>
 #include <IPXManagerClass.h>
 #include <MapClass.h>
+#include <MessageListClass.h>
 #include <ScenarioClass.h>
 #include <SessionClass.h>
 #include <Unsorted.h>
@@ -438,9 +439,17 @@ namespace NetStress
 		sprintf_s(text, "CHAT %d", pPlayer->ArrayIndex);
 		Debug::Log("[NetStress] Typing \"%s\" to everyone at frame %d.\n", text, frame);
 		PressKey(0xDC); // VK_OEM_5, the '\' key
+		Debug::Log("[NetStress] Chat prompt open: %d, scope %d\n", MessageListClass::Instance.IsEdit ? 1 : 0, MessageListClass::ChatScope);
+		// The text as the IME gives it: MessageListClass::Input (0x5D4510) with each character.
 		for (const char* p = text; *p; ++p)
-			PressKey(static_cast<short>(*p)); // VK codes of capitals, digits and space are their ASCII
+		{
+			short none = 0;
+			reinterpret_cast<int(__fastcall*)(MessageListClass*, void*, short*, unsigned short)>(0x5D4510)(
+				&MessageListClass::Instance, nullptr, &none, static_cast<unsigned short>(*p));
+		}
+		Debug::Log("[NetStress] Chat typed: \"%ls\"\n", MessageListClass::Instance.EditBuffer);
 		PressKey(VK_RETURN);
+		Debug::Log("[NetStress] Chat after Enter: prompt open %d\n", MessageListClass::Instance.IsEdit ? 1 : 0);
 	}
 }
 
@@ -473,6 +482,33 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 	{
 		beaconFrame = frame;
 		BeaconTest(pPlayer, frame);
+
+		// With BeaconAll: every Player @ number, through the engine's lookups, against each house's spot.
+		if (Config.BeaconAll && frame == Config.BeaconFrame)
+		{
+			int right = 0, wrong = 0;
+			char name[24];
+			for (int spot = 0; spot < 30; ++spot)
+			{
+				const int id = 4475 + spot;
+				HouseClass* pExpected = nullptr;
+				for (auto pHouse : HouseClass::Array)
+				{
+					if (!pHouse->Type->MultiplayPassive && pHouse->GetSpawnPosition() == spot)
+						pExpected = pHouse;
+				}
+				name[0] = 0;
+				reinterpret_cast<void(__fastcall*)(int, char*, int)>(0x510E10)(id, name, sizeof(name));
+				const int fromName = reinterpret_cast<int(__fastcall*)(const char*)>(0x510FB0)(name);
+				const bool isAt = reinterpret_cast<bool(__fastcall*)(int)>(0x510F60)(id);
+				const bool ok = HouseClass::FindByIndex(id) == pExpected && HouseClass::FindByCountryIndex(id) == (spot >= 8 ? pExpected : HouseClass::FindByCountryIndex(id))
+					&& fromName == id && isAt;
+				(ok ? right : wrong) += 1;
+				if (!ok)
+					Debug::Log("[PlayerLimit] Player @ check: %s (%d) wrong: name back %d, is %d\n", name, id, fromName, isAt ? 1 : 0);
+			}
+			Debug::Log("[PlayerLimit] Player @ check: %d right, %d wrong (last name %s)\n", right, wrong, name);
+		}
 	}
 
 	if (frame == LastFrame || !SessionClass::IsMultiplayer() || ReplaySystem::IsPlaybackActive() || !pPlayer)
