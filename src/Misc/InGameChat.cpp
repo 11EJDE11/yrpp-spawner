@@ -254,6 +254,8 @@ DEFINE_HOOK(0x55EF38, MessageSend_DisableChat, 0x6)
 	HasOutgoingSalt = ChatScope != 0 && !ReplaySystem::IsPlaybackRequested()
 		&& ReplaySystem::GenerateChatSalt(OutgoingSalt);
 	ComputeRecipients(ChatScope, OutgoingLabel, OutgoingRecipients);
+	Debug::Log("[Chat] Sending on frame %d: scope %d, label %d, recipients 0x%X\n",
+		static_cast<int>(Unsorted::CurrentFrame), ChatScope, static_cast<int>(OutgoingLabel), OutgoingRecipients);
 
 	auto& packet = GlobalPacket_NetMessage::Instance;
 	packet.ExtMagic = ChatExtMagic;
