@@ -27,7 +27,7 @@
 //   EndFrame=F   send an exit at frame F, so both players stop at the same point
 //   DesyncChoice=load|continue|quit   what the game master picks in the desync dialog by itself
 //   BeaconFrame=F  beacons, from frame F (BeaconTest below); BeaconAll=1 in a skirmish places one for every
-//                house, allied to the player, to see them drawn
+//                house, allied to the player, to see them drawn (BeaconAll=2: not allied, for a replay)
 //   ChatFrame=F  at frame F the player types "chat <house>" to everyone, through the game's own chat input
 //   DesyncFrame=F, DesyncHouse=N   house N draws one extra scenario random number at frame F (off unless set), which
 //                the sync CRC hashes: a control that a desync is detected and logged
@@ -90,7 +90,7 @@ namespace NetStress
 		bool LeaveDestruct; // the leaver quits as the in-game menu does: DESTRUCT, then EXIT
 		int BeaconFrame;
 		int ChatFrame;
-		bool BeaconAll;
+		int BeaconAll;
 		int SaveFrame;      // SaveName saves the game, as the in-game menu's Save does (a SAVEGAME event)
 		wchar_t SaveName[32];
 	} Config;
@@ -141,7 +141,7 @@ namespace NetStress
 		Config.SaveFrame = GetPrivateProfileIntA("NetStress", "SaveFrame", 0, path);
 		Config.BeaconFrame = GetPrivateProfileIntA("NetStress", "BeaconFrame", 0, path);
 		Config.ChatFrame = GetPrivateProfileIntA("NetStress", "ChatFrame", 0, path);
-		Config.BeaconAll = GetPrivateProfileIntA("NetStress", "BeaconAll", 0, path) != 0;
+		Config.BeaconAll = GetPrivateProfileIntA("NetStress", "BeaconAll", 0, path);
 		GetPrivateProfileStringW(L"NetStress", L"SaveName", L"", Config.SaveName, (DWORD)std::size(Config.SaveName),
 			std::wstring(path, path + strlen(path)).c_str());
 		Config.DesyncFrame = GetPrivateProfileIntA("NetStress", "DesyncFrame", -1, path);
@@ -350,8 +350,11 @@ namespace NetStress
 				{
 					if (!pHouse->Type->MultiplayPassive && pHouse != pPlayer)
 					{
-						pPlayer->MakeAlly(pHouse, false);
-						pHouse->MakeAlly(pPlayer, false);
+						if (Config.BeaconAll != 2) // 2: no alliances (they are not events, so a replay would differ)
+						{
+							pPlayer->MakeAlly(pHouse, false);
+							pHouse->MakeAlly(pPlayer, false);
+						}
 						// In a ring round the player's base, to be seen in one screen.
 						const double angle = pHouse->ArrayIndex * 6.2831853 / HouseClass::Array.Count;
 						const CellStruct base = pPlayer->GetBaseCenter();
