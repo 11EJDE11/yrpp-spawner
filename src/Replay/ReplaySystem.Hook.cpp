@@ -28,6 +28,7 @@
 #include "ReplayStatistics.h"
 #include "ReplaySystem.h"
 #include "ReplaySystem.Internal.h"
+#include <Spawner/PlayerLimit.h>
 
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
@@ -763,6 +764,9 @@ DEFINE_HOOK(0x69AF0F, WaitForPlayers_ReplaySkipNetworkSyncDance, 0x7)
 		auto& progresses = ProgressScreenClass::Instance.PlayerProgresses;
 		for (size_t i = 1; i < std::size(progresses); ++i)
 			progresses[i] = 100.0;
+		// Players 8 and up, in a game of more than 8, are kept by the spawner: without this the load
+		// wait dropped them at frame 0 for not having loaded, and playback came apart from the start.
+		PlayerLimit::MarkMoreLoaded(100.0);
 
 		return 0x69B14E;
 	}

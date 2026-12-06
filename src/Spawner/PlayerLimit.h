@@ -47,6 +47,9 @@ namespace PlayerLimit
 
 	// A player's loading progress (by place in the player list), the loading screen holding only 8.
 	double LoadProgress(int player);
+	// Marks players 8 and up as finished loading (a replay has no peers to report it: see
+	// WaitForPlayers_ReplaySkipNetworkSyncDance).
+	void MarkMoreLoaded(double progress);
 
 	// Beacons (PlayerLimit.Beacons.cpp). In games of more than 8 players the beacon manager's table of
 	// 8 houses is replaced by one of 32: BeaconSlot is a house's slot in whichever table is in use
