@@ -43,6 +43,7 @@ void MainConfig::LoadFromINIFile()
 		this->SingleProcAffinity   = pINI->ReadBool(pOptionsSection, "SingleProcAffinity", this->SingleProcAffinity);
 		this->SkipScoreScreen      = pINI->ReadBool(pOptionsSection, "SkipScoreScreen", this->SkipScoreScreen);
 		this->SinglePlayerZoom     = pINI->ReadBool(pOptionsSection, "SinglePlayerZoom", this->SinglePlayerZoom);
+		this->TeamColors           = pINI->ReadBool(pOptionsSection, "TeamColors", this->TeamColors);
 		this->SpeedControl         = pINI->ReadBool(pOptionsSection, "SpeedControl", this->SpeedControl);
 
 		// Keep the legacy [Options] MPDEBUG setting for compatibility; [Debug] MPDebug takes precedence.

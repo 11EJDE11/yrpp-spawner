@@ -29,12 +29,13 @@
 // animation and bullet colours), so the players' games stay the same. The real colours go back while
 // a game is saved (saves and replay checkpoints keep them) and for the statistics at the end.
 //
-// The hotkey "Toggle Team Colours" turns it on and off; spawn.ini [Settings] TeamColors=Yes starts
-// with it on.
+// The hotkey "Toggle Team Colours" turns it on and off. Games start with it on with RA2MD.INI [Options]
+// TeamColors=Yes (the client's game options), or spawn.ini [Settings] TeamColors=Yes.
 
 #include "TeamColors.h"
 
 #include <Commands/Commands.h>
+#include <Main.h>
 #include <Spawner/Limits.h>
 #include <Spawner/Spawner.h>
 #include <Utilities/Debug.h>
@@ -187,7 +188,7 @@ void TeamColors::Update()
 	if (!g_started)
 	{
 		g_started = true;
-		g_on = Spawner::Enabled && Spawner::GetConfig()->TeamColors;
+		g_on = Main::GetConfig()->TeamColors || (Spawner::Enabled && Spawner::GetConfig()->TeamColors);
 	}
 
 	if (g_final || HouseClass::Array.Count <= 0)
