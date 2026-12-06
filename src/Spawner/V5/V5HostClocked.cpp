@@ -1259,7 +1259,8 @@ void V5HostClocked::ConfigureAuto()
 	g_movingAway = false;
 	g_lastMoveMs = 0;
 	g_hostBest = -1;
-	Debug::Log("[V5] automatic host-clocking: %d players start in the lockstep\n", Players);
+	Debug::Log("[V5] automatic host-clocking: %d players start in the lockstep%s\n", Players,
+		Spawner::GetConfig()->LowLagForced ? " (low lag turned on: more than 8 human players)" : "");
 }
 
 void V5HostClocked::Tick()
