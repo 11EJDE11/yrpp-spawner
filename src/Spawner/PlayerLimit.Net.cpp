@@ -357,3 +357,41 @@ DEFINE_HOOK(0x64AA7B, WaitDialog_Bars_CountAgain, 0x5)
 }
 
 #pragma endregion
+
+#pragma region Megamission cache index
+
+// Breakup_Receive_Packet files a received megamission by "slot + 8 * house", both bytes from the packet
+// and unchecked. With the cache moved, one out of range goes to the last entry (house 31, slot 7:
+// Special's, which never sends) instead of past the table.
+namespace
+{
+	int SafeMegamissionIndex(int slot, int house)
+	{
+		if (Done && (slot < 0 || slot >= 8 || house < 0 || house >= Houses))
+			return Houses * 8 - 1;
+		return slot + 8 * house;
+	}
+}
+
+// lea esi, [eax + edx*8]; mov [esp+0x2C], esi  (eax = slot, edx = house)
+DEFINE_HOOK(0x64BF77, BreakupReceivePacket_NewIndex, 0x7)
+{
+	GET(int, slot, EAX);
+	GET(int, house, EDX);
+	const int index = SafeMegamissionIndex(slot, house);
+	R->ESI(index);
+	R->Stack<int>(0x2C, index);
+	return 0x64BF7E;
+}
+
+// lea esi, [edi + eax*8]; or eax, -1  (edi = slot, eax = house)
+DEFINE_HOOK(0x64C10D, BreakupReceivePacket_ReuseIndex, 0x6)
+{
+	GET(int, slot, EDI);
+	GET(int, house, EAX);
+	R->ESI(SafeMegamissionIndex(slot, house));
+	R->EAX(-1);
+	return 0x64C113;
+}
+
+#pragma endregion
