@@ -28,6 +28,10 @@
 #include <Unsorted.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
+#include "Limits.h"
+
+#include <algorithm>
+#include <vector>
 
 bool __forceinline IsStatisticsEnabled()
 {
@@ -78,32 +82,181 @@ DEFINE_HOOK(0x6C856C, SendStatisticsPacket_WriteStatisticsDump, 0x5)
 	return 0;
 }
 
+#pragma region Players past 8
+
+// Send_Statistics_Packet (0x6C6F50) puts the players it reports in an 8-entry array on its stack
+// ([esp+0x68], with their results at [esp+0x88]), sorts them by name with the local player first, and then
+// writes each one's fields (0x6C790E-0x6C855C) named by a character, '0' + its place. In a game of more than
+// 8 players every player is kept here; the engine's pass writes the first 8, and then the same pass runs
+// again over each next 8 in the stack arrays, the names going on past '9' (':', ';' ... 'M'), so the
+// packet holds every player as the engine would have written them with room for all.
+namespace StatisticsPlayers
+{
+	std::vector<HouseClass*> All;
+	int Offset = 0;       // the place of the first player in the stack arrays
+	bool Batching = false;
+	int SpidGlobal = 0;   // the place SPID names (the engine's [esp+0x34])
+
+	using NameCompare = int(__cdecl*)(const char*, const char*);
+	const auto Compare = reinterpret_cast<NameCompare>(0x7C8D20);
+
+	const char* NameOf(const HouseClass* pHouse)
+	{
+		return reinterpret_cast<const char*>(pHouse) + 0x15FF4;
+	}
+
+	// The result the engine gives each player at 0x6C75DD.
+	int ResultOf(const HouseClass* pHouse)
+	{
+		const auto* p = reinterpret_cast<const unsigned char*>(pHouse);
+		if (!*reinterpret_cast<const bool*>(0xA8B8C1)) // SawCompletion
+			return 8;
+		if (p[0x208])
+			return 2;
+		if (p[0x248] || p[0x247])
+			return 0x210;
+		return p[0x1F5] ? 0x200 : 0x100;
+	}
+
+	void LoadBatch(REGISTERS* R)
+	{
+		const int count = std::min(8, static_cast<int>(All.size()) - Offset);
+		for (int i = 0; i < 8; ++i)
+		{
+			HouseClass* pHouse = i < count ? All[Offset + i] : nullptr;
+			R->Stack<HouseClass*>(0x68 + i * 4, pHouse);
+			R->Stack<int>(0x88 + i * 4, pHouse ? ResultOf(pHouse) : 0);
+		}
+		R->Stack<int>(0x2C, count);
+		R->Stack<int>(0x30, 0);
+		R->Stack<int>(0x34, SpidGlobal - Offset);
+	}
+}
+
 // Send AI player
 // Dont send observer
-// The packet's players go into an 8-entry array on the stack (and its per-player fields are named by one
-// digit): in a game of more than 8 players the first 8 are sent, the humans first.
+// Every player it sends is kept for the passes past the first 8.
 DEFINE_HOOK(0x6C73F8, SendStatisticsPacket_HouseFilter, 0x6)
 {
 	enum { Send = 0x6C7406, DontSend = 0x6C7414 };
+	using namespace StatisticsPlayers;
 
+	GET(HouseClass*, pHouse, EAX);
 	GET_STACK(int, playerCount, STACK_OFFSET(0x83A4, -0x8378));
-	if (playerCount >= 8)
-		return DontSend;
 
+	if (HouseClass::Array.Count > 0 && pHouse == HouseClass::Array.GetItem(0))
+		All.clear();
+
+	bool send;
 	if (IsStatisticsEnabled())
 	{
-		GET(HouseClass*, pHouse, EAX);
-
 		const bool isMultiplayPassive = (pHouse && pHouse->Type && pHouse->Type->MultiplayPassive);
 		const bool isObserver = (pHouse && pHouse->IsInitiallyObserver());
-
-		return (isMultiplayPassive || isObserver)
-			? DontSend
-			: Send;
+		send = !isMultiplayPassive && !isObserver;
+	}
+	else
+	{
+		// The engine's own test: the byte at +0x1EC, and not the observer.
+		send = pHouse && *(reinterpret_cast<const char*>(pHouse) + 0x1EC)
+			&& pHouse != *reinterpret_cast<HouseClass**>(0xAC1198);
 	}
 
+	if (send && static_cast<int>(All.size()) < Limits::MaxHouses)
+		All.push_back(pHouse);
+
+	return send && playerCount < 8 ? Send : DontSend;
+}
+
+// After the sort by name (0x6C7428) and the local player's move to the front (0x6C7479), at the SPID search:
+// with more than 8 players, sort and move all of them the same way, find SPID among all, put the first 8
+// in the stack array and give PLRS (pushed from ebp at 0x6C74E9) the full count.
+DEFINE_HOOK(0x6C74AA, SendStatisticsPacket_AllPlayers, 0x6)
+{
+	enum { Search = 0x6C74B0, Searched = 0x6C74DB };
+	using namespace StatisticsPlayers;
+
+	Offset = 0;
+	Batching = false;
+
+	const int n = static_cast<int>(All.size());
+	if (n <= 8)
+	{
+		// The stolen code: xor esi, esi; test ebp, ebp; jbe Searched.
+		R->ESI(0);
+		return R->EBP() ? Search : Searched;
+	}
+
+	for (int pass = 0; pass < n; ++pass)
+	{
+		for (int j = 1; j < n - pass; ++j)
+		{
+			if (Compare(NameOf(All[j - 1]), NameOf(All[j])) > 0)
+				std::swap(All[j - 1], All[j]);
+		}
+	}
+
+	for (int j = 1; j < n; ++j)
+	{
+		if (Compare(NameOf(All[j]), reinterpret_cast<const char*>(0xB779E0)) == 0)
+			std::swap(All[0], All[j]);
+	}
+
+	SpidGlobal = R->Stack<int>(0x34);
+	for (int j = 0; j < n; ++j)
+	{
+		if (Compare(NameOf(All[j]), reinterpret_cast<const char*>(0xB77830)) == 0)
+		{
+			SpidGlobal = j;
+			break;
+		}
+	}
+
+	Batching = true;
+	LoadBatch(R);
+	R->EBP(n);
+	R->ESI(0);
+	Debug::Log("[PlayerLimit] Statistics: %d players, written 8 at a time\n", n);
+	return Searched;
+}
+
+// The name of a player's fields: '0' + its place among all of them.
+DEFINE_HOOK(0x6C7916, SendStatisticsPacket_PlayerChar, 0x5)
+{
+	const int place = StatisticsPlayers::Offset + static_cast<int>(R->EAX() & 0xFF);
+	R->EBX((R->EBX() & ~0xFFu) | static_cast<BYTE>('0' + place));
+	return 0x6C791B;
+}
+
+// TID: the player's place (or, in mode 2, its team), among all of them.
+DEFINE_HOOK(0x6C79FE, SendStatisticsPacket_TeamId, 0x7)
+{
+	GET(HouseClass*, pHouse, ESI);
+	int team = R->Stack<int>(0x30) + StatisticsPlayers::Offset;
+	if (R->EAX() == 2)
+		team = *reinterpret_cast<const int*>(reinterpret_cast<const char*>(pHouse) + 0x204);
+	R->EDI(team);
+	return 0x6C7A0D;
+}
+
+// After the last player of a pass: the next 8, from the top of the pass.
+DEFINE_HOOK(0x6C855C, SendStatisticsPacket_NextPlayers, 0x5)
+{
+	using namespace StatisticsPlayers;
+
+	if (Batching && Offset + 8 < static_cast<int>(All.size()))
+	{
+		Offset += 8;
+		LoadBatch(R);
+		R->EBP(0);
+		return 0x6C790E;
+	}
+
+	Offset = 0;
+	Batching = false;
 	return 0;
 }
+
+#pragma endregion
 
 // Use GameStockKeepingUnit instead IsWordDominationTour for GSKU Field
 DEFINE_HOOK(0x6C7053, SendStatisticsPacket_SaveGameStockKeepingUnit, 0x6)
