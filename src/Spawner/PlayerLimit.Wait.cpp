@@ -282,7 +282,13 @@ DEFINE_HOOK(0x64AAE0, WaitDialog_ProposeKick_RowPlayer, 0x6)
 	GET(int, row, EDX);
 
 	if (Paged)
-		R->EDX(RowPlayer(row));
+	{
+		const int player = RowPlayer(row);
+		const auto pNode = player >= 0 ? NodeNameType::Array.GetItem(player) : nullptr;
+		Debug::Log("[PlayerLimit] Wait dialog: row %d of page %d is player %d (%ls, house %d)\n",
+			row, Page + 1, player, pNode ? pNode->Name : L"none", pNode ? pNode->HouseIndex : -1);
+		R->EDX(player);
+	}
 
 	return 0;
 }
@@ -377,6 +383,7 @@ DEFINE_HOOK(0x64AD1D, KickVote_Record, 0x7)
 
 	votes[target] = count + 1;
 	R->EDI(count + 1);
+	Debug::Log("[PlayerLimit] Kick vote by house %d against house %d: %d votes\n", voter, target, count + 1);
 	return Recorded;
 }
 
