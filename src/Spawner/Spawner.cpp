@@ -20,6 +20,7 @@
 #include <Main.h>
 #include "Spawner.h"
 #include "NetHack.h"
+#include "PlayerColors.h"
 #include "PlayerLimit.h"
 #include "ProtocolZero.h"
 #include "ProtocolZero.LatencyLevel.h"
@@ -72,6 +73,8 @@ void Spawner::Init()
 	auto pINI = CCINIClass::LoadINIFile(SpawnerConfig::FileName);
 	Spawner::Config->LoadFromINIFile(pINI);
 	CCINIClass::UnloadINIFile(pINI);
+
+	PlayerColors::Install();
 
 	// A game of more than 8 players needs the engine's network state, sized for 8, moved and enlarged.
 	int players = 0;
