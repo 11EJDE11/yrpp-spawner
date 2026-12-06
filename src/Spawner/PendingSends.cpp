@@ -67,11 +67,11 @@ namespace
 
 	IPXConnClass* Connection_Of(int house)
 	{
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 		{
-			if (ipx.Connection[i] && ipx.Connection[i]->ID == house)
-				return ipx.Connection[i];
+			if (ipx.Connection(i) && ipx.Connection(i)->ID == house)
+				return ipx.Connection(i);
 		}
 		return nullptr;
 	}
@@ -113,7 +113,7 @@ void PendingSends::Flush()
 {
 	// A house's packets go out in order: once one of them stays, the rest of that house's wait too.
 	// One entry per connection at most.
-	int blocked[std::size(IPXManagerClass::Instance.Connection)];
+	int blocked[32];
 	int blockedCount = 0;
 	const auto isBlocked = [&](int house)
 	{
@@ -180,7 +180,7 @@ DEFINE_HOOK(0x54153A, IPXManagerClass_SendToAll_PerConnection, 0x6)
 	bool any_refused = false;
 	for (int i = 0; i < static_cast<int>(pThis->NumConnections); i++)
 	{
-		IPXConnClass* const connection = pThis->Connection[i];
+		IPXConnClass* const connection = pThis->Connection(i);
 		if (!connection)
 			continue;
 

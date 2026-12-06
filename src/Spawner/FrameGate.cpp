@@ -67,7 +67,7 @@ namespace
 		if (topologyChanged)
 			return;
 
-		int nconn = static_cast<int>(IPXManagerClass::Instance.NumConnections);
+		int nconn = static_cast<int>(IPXManagerClass::Instance().NumConnections);
 		if (nconn < 0) nconn = 0;
 		if (nconn > FrameGate::MaxPeers) nconn = FrameGate::MaxPeers;
 
@@ -79,7 +79,7 @@ namespace
 			peerCount = nconn;
 			for (int i = 0; i < nconn; ++i)
 			{
-				const auto* connection = IPXManagerClass::Instance.Connection[i];
+				const auto* connection = IPXManagerClass::Instance().Connection(i);
 				PeerConnections[i] = connection;
 				PeerIDs[i] = connection ? connection->ID : -1;
 			}
@@ -89,7 +89,7 @@ namespace
 		topologyChanged = nconn != peerCount;
 		for (int i = 0; i < nconn && !topologyChanged; ++i)
 		{
-			const auto* connection = IPXManagerClass::Instance.Connection[i];
+			const auto* connection = IPXManagerClass::Instance().Connection(i);
 			topologyChanged = connection != PeerConnections[i]
 				|| (connection && connection->ID != PeerIDs[i]);
 		}
@@ -142,7 +142,7 @@ bool FrameGate::AllCommandsSatisfied(TheirSync* peers, int* gapIndex)
 	InitOnce();
 	*gapIndex = -1;
 
-	int nconn = static_cast<int>(IPXManagerClass::Instance.NumConnections);
+	int nconn = static_cast<int>(IPXManagerClass::Instance().NumConnections);
 	if (nconn < 0) nconn = 0;
 	if (nconn > MaxPeers) nconn = MaxPeers;
 

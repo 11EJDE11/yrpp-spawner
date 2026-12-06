@@ -69,7 +69,7 @@ DEFINE_HOOK(0x55F2E5, MPDebugPrint_TranslucentBackground, 0x6)
 	LEA_STACK(RectangleStruct*, pRect, STACK_OFFSET(0x230, -0x218));
 
 	// Up to 8 columns (7 remote players + 1 general statistics column), 100 pixels each.
-	const int columnCount = 1 + IPXManagerClass::Instance.NumConnections;
+	const int columnCount = 1 + IPXManagerClass::Instance().NumConnections;
 	pRect->Width = std::min(pSurface->GetWidth(), 100 * std::max(2, columnCount));
 
 	ColorStruct color { 0, 0, 0 };

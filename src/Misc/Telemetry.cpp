@@ -474,7 +474,7 @@ namespace
 			"\"players\":%d,\"maxahead\":%d,\"fsr\":%d,\"fps\":%d,\"protocol\":%d,\"timer_res_us\":%.1f,"
 			"\"qpc_freq\":%lld,\"build\":\"%s %s\"",
 			Escape(g_runId).c_str(), Escape(g_label).c_str(), ModeName(), V5::Active ? 1 : 0, V5HostClocked::Enabled ? 1 : 0,
-			LocalHouse(), Escape(name).c_str(), (int)IPXManagerClass::Instance.NumConnections + 1,
+			LocalHouse(), Escape(name).c_str(), (int)IPXManagerClass::Instance().NumConnections + 1,
 			(int)Game::Network::MaxAhead, (int)Game::Network::FrameSendRate, (int)Game::Network::RequestedFPS,
 			(int)Game::Network::ProtocolVersion, TimerResolution100ns() / 10.0, (long long)g_qpcFreq.QuadPart,
 			__DATE__, __TIME__));
@@ -525,14 +525,14 @@ namespace
 		g_peersAtMs = now;
 
 		std::vector<PeerSnap> peers;
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < (int)ipx.NumConnections && i < 7; ++i)
 		{
 			FastRetransmit::PeerStats s;
-			if (ipx.Connection[i] && FastRetransmit::GetStats(ipx.Connection[i], s))
+			if (ipx.Connection(i) && FastRetransmit::GetStats(ipx.Connection(i), s))
 			{
 				// FastRetransmit counts in 60 Hz ticks.
-				peers.push_back({ ipx.Connection[i]->ID, s.Srtt * 1000 / 60, s.RttVar * 1000 / 60, s.Rto * 1000 / 60, s.Backoffs });
+				peers.push_back({ ipx.Connection(i)->ID, s.Srtt * 1000 / 60, s.RttVar * 1000 / 60, s.Rto * 1000 / 60, s.Backoffs });
 			}
 		}
 		g_peers = std::move(peers);

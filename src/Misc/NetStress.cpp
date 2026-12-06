@@ -383,14 +383,14 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		Debug::Log("[NetStress] Frame %d: %d orders in %d bursts. ms=%lu\n", frame, OrdersSent, BurstsSent, timeGetTime());
 
 		// FastRetransmit's estimate of each connection, and how many clean (single-send) samples made it.
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < (int)ipx.NumConnections; ++i)
 		{
 			FastRetransmit::PeerStats stats;
-			if (ipx.Connection[i] && FastRetransmit::GetStats(ipx.Connection[i], stats))
+			if (ipx.Connection(i) && FastRetransmit::GetStats(ipx.Connection(i), stats))
 			{
 				Debug::Log("[NetStress]   house %d: srtt %d ticks, var %d, rto %d, clean samples %d, provisional %d\n",
-					ipx.Connection[i]->ID, stats.Srtt, stats.RttVar, stats.Rto, stats.CleanSamples, stats.Provisional ? 1 : 0);
+					ipx.Connection(i)->ID, stats.Srtt, stats.RttVar, stats.Rto, stats.CleanSamples, stats.Provisional ? 1 : 0);
 			}
 		}
 	}

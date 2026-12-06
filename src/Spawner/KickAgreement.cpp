@@ -275,10 +275,10 @@ namespace
 
 	int Connection_Index(int house)
 	{
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 		{
-			if (ipx.Connection[i] != nullptr && ipx.Connection[i]->ID == house)
+			if (ipx.Connection(i) != nullptr && ipx.Connection(i)->ID == house)
 				return i;
 		}
 		return -1;
@@ -293,7 +293,7 @@ namespace
 	// per-connection sync data along and queues the REMOVEPLAYER event.
 	void Kick_Player_Now(int connection_index)
 	{
-		IPXManagerClass::KickPlayerNow(&IPXManagerClass::Instance, connection_index, TheirSync::Array, 1);
+		IPXManagerClass::KickPlayerNow(&IPXManagerClass::Instance(), connection_index, TheirSync::Array, 1);
 	}
 
 	template <typename Queue, typename Predicate>
@@ -360,7 +360,7 @@ namespace
 	void Remove_Everyone()
 	{
 		CutOff = true;
-		for (int index = static_cast<int>(IPXManagerClass::Instance.NumConnections) - 1; index >= 0; index--)
+		for (int index = static_cast<int>(IPXManagerClass::Instance().NumConnections) - 1; index >= 0; index--)
 			Kick_Player_Now(index);
 		Keep_Removals_Local();
 	}
@@ -386,10 +386,10 @@ namespace
 				continue;
 
 			auto copy = packet;
-			IPXManagerClass::Instance.Send_Global_Message(&copy, sizeof(copy), 1,
+			IPXManagerClass::Instance().Send_Global_Message(&copy, sizeof(copy), 1,
 				reinterpret_cast<IPXAddressClass*>(&node->Address), 0, 0);
 		}
-		IPXManagerClass::Instance.Service();
+		IPXManagerClass::Instance().Service();
 	}
 
 	// Sends a packet of our own, marked as seen so it isn't handled again when it comes back.
@@ -694,10 +694,10 @@ namespace
 		Decision.GatherStarted = GetTickCount();
 		Decision.GatherRound = 0;
 
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 		{
-			const int house = ipx.Connection[i] ? ipx.Connection[i]->ID : -1;
+			const int house = ipx.Connection(i) ? ipx.Connection(i)->ID : -1;
 			// Two killed at once: waiting for the other one's answer took the gather's three rounds.
 			// One whose game crashed won't answer either (soak13: two crashed together froze the rest 15 s).
 			if (Valid_House(house) && house != target && Silent_Ms(house) < LongSilentMs && !Crashed[house])
@@ -875,10 +875,10 @@ namespace
 		const DWORD now = GetTickCount();
 		char peers[512] = "";
 		int length = 0;
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections) && length < static_cast<int>(sizeof(peers)) - 96; i++)
 		{
-			const IPXConnClass* const connection = ipx.Connection[i];
+			const IPXConnClass* const connection = ipx.Connection(i);
 			if (!connection)
 				continue;
 
@@ -910,7 +910,7 @@ namespace
 		return SessionClass::IsMultiplayer()
 			&& HouseClass::CurrentPlayer != nullptr
 			&& Valid_House(Master())
-			&& IPXManagerClass::Instance.NumConnections >= 2; // three players or more
+			&& IPXManagerClass::Instance().NumConnections >= 2; // three players or more
 	}
 }
 
@@ -956,9 +956,9 @@ TimeoutAction KickAgreement::On_Timeout(int connection_index)
 		return TimeoutAction::GiveUp;
 	}
 
-	auto& ipx = IPXManagerClass::Instance;
+	auto& ipx = IPXManagerClass::Instance();
 	const int target = (connection_index >= 0 && connection_index < static_cast<int>(ipx.NumConnections)
-		&& ipx.Connection[connection_index]) ? ipx.Connection[connection_index]->ID : -1;
+		&& ipx.Connection(connection_index)) ? ipx.Connection(connection_index)->ID : -1;
 
 	if (!Valid_House(target))
 		return TimeoutAction::Vanilla;
@@ -1161,7 +1161,7 @@ void KickAgreement::Update()
 	// The host's announcement before the load can arrive before a player listens, and that player
 	// would take another for the master. It is sent again through the first seconds of the game.
 	if (AnnouncesLeft > 0 && Unsorted::CurrentFrame > 0 && now - LastAnnounce >= AnnounceEveryMs
-		&& SessionClass::IsMultiplayer() && IPXManagerClass::Instance.NumConnections > 0 && Spawner::GetConfig()->Host)
+		&& SessionClass::IsMultiplayer() && IPXManagerClass::Instance().NumConnections > 0 && Spawner::GetConfig()->Host)
 	{
 		AnnouncesLeft--;
 		LastAnnounce = now;
@@ -1216,11 +1216,11 @@ void KickAgreement::Update()
 			}
 		}
 	}
-	else if (SessionClass::IsMultiplayer() && HouseClass::CurrentPlayer && IPXManagerClass::Instance.NumConnections == 1)
+	else if (SessionClass::IsMultiplayer() && HouseClass::CurrentPlayer && IPXManagerClass::Instance().NumConnections == 1)
 	{
 		// A 1v1: the engine's own removal, as its timeout would do 20 s later.
-		auto& ipx = IPXManagerClass::Instance;
-		const int house = ipx.Connection[0] ? ipx.Connection[0]->ID : -1;
+		auto& ipx = IPXManagerClass::Instance();
+		const int house = ipx.Connection(0) ? ipx.Connection(0)->ID : -1;
 		if (Valid_House(house) && Crashed[house])
 		{
 			Crashed[house] = false;
@@ -1343,7 +1343,7 @@ namespace
 {
 	void Ask_Own_Removal(const char* why)
 	{
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !SessionClass::IsMultiplayer() || !HouseClass::CurrentPlayer
 			|| ipx.NumConnections < 1)
 			return;
@@ -1353,7 +1353,7 @@ namespace
 	// In a 1v1 it goes to the other player, who removes this one by itself.
 	const int me = Me();
 	const int decider = Applicable() ? (me == Master() ? Deputy() : Master())
-		: ipx.Connection[0] ? ipx.Connection[0]->ID : -1;
+		: ipx.Connection(0) ? ipx.Connection(0)->ID : -1;
 	if (!Valid_House(decider))
 		return;
 

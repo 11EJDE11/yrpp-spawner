@@ -402,7 +402,7 @@ bool V5HostClocked::PrepareRestart(int hostHouse)
 	g_hostTerm = 1;
 	g_restart = true;
 	// The sequencer waits for the players still connected now.
-	Players = (int)IPXManagerClass::Instance.NumConnections + 1;
+	Players = (int)IPXManagerClass::Instance().NumConnections + 1;
 	Debug::Log("[V5] host-clocked again with house %d sequencing (%s), %d players, session %u\n", hostHouse,
 		IsHost ? "this player" : ("peer " + std::to_string(HostPeer)).c_str(), Players, g_session);
 	return true;
@@ -652,10 +652,10 @@ void V5HostClocked::NoteHouses()
 	// "house N did not join in time". A defeated player still watching keeps its connection.
 	auto stillConnected = [](int house)
 	{
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		for (int i = 0; i < (int)ipx.NumConnections; ++i)
 		{
-			if (ipx.Connection[i] && ipx.Connection[i]->ID == house)
+			if (ipx.Connection(i) && ipx.Connection(i)->ID == house)
 				return true;
 		}
 		return false;
@@ -761,11 +761,11 @@ namespace
 		{
 			if (NodeNameType* node = players[i])
 			{
-				IPXManagerClass::Instance.Send_Global_Message(&packet, sizeof(packet), 0,
+				IPXManagerClass::Instance().Send_Global_Message(&packet, sizeof(packet), 0,
 					reinterpret_cast<IPXAddressClass*>(&node->Address), 0, 0);
 			}
 		}
-		IPXManagerClass::Instance.Service();
+		IPXManagerClass::Instance().Service();
 	}
 
 	// This player's round trips to the others, as FastRetransmit measures them on each connection.
@@ -779,12 +779,12 @@ namespace
 		packet.Command = EXT_NET_V5_LINKS;
 		packet.Links.FromID = (char)me;
 
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		int count = 0;
 		for (int i = 0; i < (int)ipx.NumConnections && count < Limits::MaxPeers; ++i)
 		{
 			FastRetransmit::PeerStats stats;
-			const auto* connection = ipx.Connection[i];
+			const auto* connection = ipx.Connection(i);
 			if (!connection || connection->ID < 0 || connection->ID >= MaxHouses || !FastRetransmit::GetStats(connection, stats)
 				|| stats.Provisional)
 				continue;
@@ -918,12 +918,12 @@ namespace
 		g_slowWindows = slow > 0.10 ? g_slowWindows + 1 : 0;
 
 		// The players still in the game: this one, and those it has a connection to.
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		bool connected[MaxHouses] = {};
 		for (int i = 0; i < (int)ipx.NumConnections; ++i)
 		{
-			if (ipx.Connection[i] && ipx.Connection[i]->ID >= 0 && ipx.Connection[i]->ID < MaxHouses)
-				connected[ipx.Connection[i]->ID] = true;
+			if (ipx.Connection(i) && ipx.Connection(i)->ID >= 0 && ipx.Connection(i)->ID < MaxHouses)
+				connected[ipx.Connection(i)->ID] = true;
 		}
 		if (MyHouse() >= 0 && MyHouse() < MaxHouses)
 			connected[MyHouse()] = true;
@@ -1012,12 +1012,12 @@ namespace
 	// (from the pings: pings), or none if some haven't.
 	std::vector<int> ReportedHouses(bool pings)
 	{
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		bool connected[MaxHouses] = {};
 		for (int i = 0; i < (int)ipx.NumConnections; ++i)
 		{
-			if (ipx.Connection[i] && ipx.Connection[i]->ID >= 0 && ipx.Connection[i]->ID < MaxHouses)
-				connected[ipx.Connection[i]->ID] = true;
+			if (ipx.Connection(i) && ipx.Connection(i)->ID >= 0 && ipx.Connection(i)->ID < MaxHouses)
+				connected[ipx.Connection(i)->ID] = true;
 		}
 		if (MyHouse() >= 0 && MyHouse() < MaxHouses)
 			connected[MyHouse()] = true;
@@ -1077,7 +1077,7 @@ namespace
 			reply.Ping.ToID = ping.FromID;
 			reply.Ping.FromID = (char)me;
 			reply.Ping.Echo = 1;
-			IPXManagerClass::Instance.Send_Global_Message(&reply, sizeof(reply), 0, address, 0, 0);
+			IPXManagerClass::Instance().Send_Global_Message(&reply, sizeof(reply), 0, address, 0, 0);
 			return;
 		}
 
@@ -1100,11 +1100,11 @@ namespace
 		packet.Links.FromID = (char)me;
 		packet.Links.Pings = 1;
 
-		auto& ipx = IPXManagerClass::Instance;
+		auto& ipx = IPXManagerClass::Instance();
 		int count = 0;
 		for (int i = 0; i < (int)ipx.NumConnections && count < Limits::MaxPeers; ++i)
 		{
-			const auto* connection = ipx.Connection[i];
+			const auto* connection = ipx.Connection(i);
 			if (!connection || connection->ID < 0 || connection->ID >= MaxHouses)
 				continue;
 			const int h = connection->ID;
@@ -1338,7 +1338,7 @@ void V5HostClocked::OnSwitchEvent(int startFrame, int hostHouse)
 	const std::string who = IsHost ? "this player" : "peer " + std::to_string(HostPeer);
 	Debug::Log("[V5] the game goes host-clocked at frame %d, house %d sequencing (%s)\n", startFrame, hostHouse, who.c_str());
 	// The sequencer waits for the players still connected now, not all who started.
-	Players = (int)IPXManagerClass::Instance.NumConnections + 1;
+	Players = (int)IPXManagerClass::Instance().NumConnections + 1;
 	V5::StartFrame = startFrame;
 	V5::Init();
 }

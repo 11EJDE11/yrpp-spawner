@@ -235,11 +235,11 @@ namespace
 			if (node == nullptr)
 				continue;
 
-			IPXManagerClass::Instance.Send_Global_Message(
+			IPXManagerClass::Instance().Send_Global_Message(
 				&packet, sizeof(packet), ack_req,
 				reinterpret_cast<IPXAddressClass*>(&node->Address), 0, 0);
 		}
-		IPXManagerClass::Instance.Service();
+		IPXManagerClass::Instance().Service();
 	}
 
 	/**
@@ -2048,8 +2048,8 @@ void DesyncDialogClass::Notify_Go(int save_frame)
  */
 bool DesyncDialogClass::Everything_Sent_Acknowledged() const
 {
-	for (int i = 0; i < static_cast<int>(IPXManagerClass::Instance.NumConnections); i++) {
-		const auto* connection = IPXManagerClass::Instance.Connection[i];
+	for (int i = 0; i < static_cast<int>(IPXManagerClass::Instance().NumConnections); i++) {
+		const auto* connection = IPXManagerClass::Instance().Connection(i);
 		if (connection != nullptr && connection->Queue != nullptr && connection->Queue->Num_Send() > 0) {
 			return false;
 		}
@@ -2120,8 +2120,8 @@ void DesyncDialogClass::Perform_Pending_Reload()
 	if (WinsockInterfaceClass::Instance != nullptr) {
 		WinsockInterfaceClass::Instance->DiscardInBuffers();
 	}
-	for (int i = 0; i < static_cast<int>(IPXManagerClass::Instance.NumConnections); i++) {
-		auto* const connection = IPXManagerClass::Instance.Connection[i];
+	for (int i = 0; i < static_cast<int>(IPXManagerClass::Instance().NumConnections); i++) {
+		auto* const connection = IPXManagerClass::Instance().Connection(i);
 		if (connection != nullptr && connection->Queue != nullptr) {
 			connection->Queue->Init();
 			connection->LastReadID = connection->LastSeqID;
