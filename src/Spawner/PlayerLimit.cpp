@@ -640,3 +640,134 @@ DEFINE_HOOK(0x487180, CellClass_DisguiseSensors_RemOfHouse, 0xC)
 { return SensorChange(R, true, -1, 0x48718C); }
 
 #pragma endregion
+
+#pragma region Player at A-AD
+
+// A map names the house at a start spot by a house number from 4475: "<Player @ A>" (4475) to "<Player @ H>"
+// (4482), the first 8 spots. The engine's decoders stop at H, and its spot table (ScenarioClass::HouseIndices,
+// read through 0x68C030) at 16 spots. Here they go on, one number per spot, to the 30 of a 30-player map:
+// "<Player @ I>" (4483) to "<Player @ Z>" (4500), then "<Player @ AA>" (4501) to "<Player @ AD>" (4504).
+// Spots past 16 are found from each house's spot (HouseClass::GetSpawnPosition). A map editor offers them
+// once its house list has them (World-Altering Editor: EditorRules.ini, after 4482=<Player @ H>).
+namespace PlayerAt
+{
+	constexpr int First = 4475;
+	constexpr int Count = SpawnerConfig::MaxPlayers;
+
+	bool Is(int id)
+	{
+		return id >= First && id < First + Count;
+	}
+
+	void Name(int spot, char* out, size_t size)
+	{
+		if (spot < 26)
+			sprintf_s(out, size, "<Player @ %c>", 'A' + spot);
+		else
+			sprintf_s(out, size, "<Player @ A%c>", 'A' + (spot - 26));
+	}
+
+	int FromName(const char* pName)
+	{
+		if (!pName)
+			return -1;
+		char name[20];
+		for (int spot = 0; spot < Count; ++spot)
+		{
+			Name(spot, name, sizeof(name));
+			if (strcmp(pName, name) == 0)
+				return First + spot;
+		}
+		return -1;
+	}
+
+	// The house at a start spot, or -1.
+	int HouseAtSpot(int spot)
+	{
+		if (spot < 0 || spot >= Count || !ScenarioClass::Instance)
+			return -1;
+		if (spot < 16)
+			return ScenarioClass::Instance->HouseIndices[spot];
+		for (const auto pHouse : HouseClass::Array)
+		{
+			if (!pHouse->Type->MultiplayPassive && pHouse->GetSpawnPosition() == spot)
+				return pHouse->ArrayIndex;
+		}
+		return -1;
+	}
+}
+
+// ScenarioClass: the house at a start spot (thiscall, one argument; -1 past the 16 of its table).
+DEFINE_HOOK(0x68C030, ScenarioClass_HouseAtSpot_PastSixteen, 0x6)
+{
+	GET_STACK(int, spot, 0x4);
+	if (spot < 16)
+		return 0;
+	R->EAX(PlayerAt::HouseAtSpot(spot));
+	return 0x68C044; // retn 4
+}
+
+// The house a Player @ number stands for (fastcall, ecx = the number): null for none.
+DEFINE_HOOK(0x510ED0, PlayerAt_House_AllSpots, 0x6)
+{
+	GET(int, id, ECX);
+	HouseClass* pHouse = nullptr;
+	if (PlayerAt::Is(id))
+	{
+		const int index = PlayerAt::HouseAtSpot(id - PlayerAt::First);
+		if (index >= 0 && index < HouseClass::Array.Count)
+			pHouse = HouseClass::Array.GetItem(index);
+	}
+	R->EAX(pHouse);
+	return 0x510F4E; // ret
+}
+
+// Whether a house number is a Player @ one (fastcall, ecx = the number).
+DEFINE_HOOK(0x510F60, PlayerAt_Is_AllSpots, 0x6)
+{
+	GET(int, id, ECX);
+	R->EAX((R->EAX() & ~0xFFu) | (PlayerAt::Is(id) ? 1u : 0u));
+	return 0x510FA2; // ret
+}
+
+// The number of a "<Player @ X>" name (fastcall, ecx = the name): -1 for none.
+DEFINE_HOOK(0x510FB0, PlayerAt_FromName_AllSpots, 0x5)
+{
+	GET(const char*, pName, ECX);
+	R->EAX(PlayerAt::FromName(pName));
+	return 0x510FA2; // ret
+}
+
+// HouseClass::FindByCountryIndex (fastcall, ecx = the number). Ares' trigger events take a house number as
+// Player @ only for A-H (YRpp's inline HouseClass::Index_IsMP) and look any other up here as a country:
+// Player @ I-AD are answered here with the house at their spot.
+DEFINE_HOOK(0x502D30, HouseClass_FindByCountryIndex_PlayerAt, 0x9)
+{
+	GET(int, id, ECX);
+	if (!PlayerAt::Is(id) || id <= 4482)
+		return 0;
+
+	const int index = PlayerAt::HouseAtSpot(id - PlayerAt::First);
+	R->EAX(index >= 0 && index < HouseClass::Array.Count ? HouseClass::Array.GetItem(index) : nullptr);
+	return 0x502D5F; // ret
+}
+
+// The name of a Player @ number (fastcall, ecx = the number, edx = the buffer, then its size): the engine
+// writes A-H; the rest are written here.
+DEFINE_HOOK(0x510E10, PlayerAt_Name_AllSpots, 0x5)
+{
+	enum { Return4 = 0x510EC1 }; // retn 4
+
+	GET(int, id, ECX);
+	GET(char*, pBuffer, EDX);
+	GET_STACK(int, size, 0x4);
+
+	if (!PlayerAt::Is(id) || id <= 4482)
+		return 0;
+
+	if (pBuffer && size > 0)
+		PlayerAt::Name(id - PlayerAt::First, pBuffer, static_cast<size_t>(size));
+	return Return4;
+}
+
+#pragma endregion
