@@ -52,10 +52,10 @@ namespace
 	// Wait_For_Players stall counters, per peer.
 	int StallCount(int connectionIndex, bool commandStall)
 	{
-		if (connectionIndex < 0 || connectionIndex >= 8)
+		if (connectionIndex < 0 || connectionIndex >= SessionClass::MPStatsCount)
 			return 0;
-		const DWORD base = commandStall ? 0xA8B5CCu : 0xA8B5C8u;
-		return *reinterpret_cast<int*>(base + 104 * connectionIndex);
+		const auto& stats = SessionClass::MPStats()[connectionIndex];
+		return commandStall ? stats.CommandCoundStalls : stats.FrameSyncStalls;
 	}
 
 	DWORD g_lastTick = 0;

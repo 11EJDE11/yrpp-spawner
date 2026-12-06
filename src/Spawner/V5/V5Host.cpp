@@ -20,6 +20,7 @@
 // Ported from cncnet-server-rowtag Tunnels/V5 (TunnelV5.cs, V5Game.cs): what the server does for
 // one running game, minus creating and registering games. The wire format is V5Protocol.cs's.
 
+#include <Spawner/Limits.h>
 #include "V5Host.h"
 
 #include <algorithm>
@@ -844,7 +845,7 @@ namespace
 		{
 			if (!g_peerHousesKnown)
 				return;
-			if (peer < 0 || peer >= 8 || g_peerHouses[peer] != house)
+			if (peer < 0 || peer >= Limits::MaxPeers || g_peerHouses[peer] != house)
 			{
 				LogF("Refused a HELLO for house %d from peer %d, whose house is %d", house, peer,
 					peer >= 0 && peer < Limits::MaxPeers ? g_peerHouses[peer] : -1);
