@@ -645,12 +645,32 @@ void V5HostClocked::OnNewHost(int house, uint32_t term)
 
 void V5HostClocked::NoteHouses()
 {
+	// A player that has already left the lockstep game (quit: the engine dropped its connection) isn't
+	// expected at the switch. Without this it was taken for one that never joined, and everyone was told
+	// "house N did not join in time". A defeated player still watching keeps its connection.
+	auto stillConnected = [](int house)
+	{
+		auto& ipx = IPXManagerClass::Instance;
+		for (int i = 0; i < (int)ipx.NumConnections; ++i)
+		{
+			if (ipx.Connection[i] && ipx.Connection[i]->ID == house)
+				return true;
+		}
+		return false;
+	};
+
 	int houses[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 	for (const auto pHouse : HouseClass::Array)
 	{
 		const int peer = PeerOfHouse(pHouse->ArrayIndex);
-		if (peer >= 0 && peer < 8)
-			houses[peer] = pHouse->ArrayIndex;
+		if (peer < 0 || peer >= 8)
+			continue;
+		if (pHouse != HouseClass::CurrentPlayer && !stillConnected(pHouse->ArrayIndex))
+		{
+			Debug::Log("[V5] house %d (peer %d) has left the game: not expected at the switch\n", pHouse->ArrayIndex, peer);
+			continue;
+		}
+		houses[peer] = pHouse->ArrayIndex;
 	}
 	V5Host::SetPeerHouses(houses);
 }
