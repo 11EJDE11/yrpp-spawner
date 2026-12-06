@@ -94,11 +94,11 @@ void SessionExt::Announce_Master()
 		if (node == nullptr)
 			continue;
 
-		IPXManagerClass::Instance.Send_Global_Message(
+		IPXManagerClass::Instance().Send_Global_Message(
 			&packet, sizeof(packet), 1,
 			reinterpret_cast<IPXAddressClass*>(&node->Address), 0, 0);
 	}
-	IPXManagerClass::Instance.Service();
+	IPXManagerClass::Instance().Service();
 }
 
 void SessionExt::Update_Master_After_Player_Removal()
@@ -186,10 +186,10 @@ DEFINE_FUNCTION_JUMP(LJMP, 0x697E70, SessionClass_Am_I_Master)
 
 int SessionExt::Sender_House(const IPXAddressClass& address)
 {
-	auto& ipx = IPXManagerClass::Instance;
+	auto& ipx = IPXManagerClass::Instance();
 	for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 	{
-		const IPXConnClass* const connection = ipx.Connection[i];
+		const IPXConnClass* const connection = ipx.Connection(i);
 		// IPXAddressClass::operator==, as Network_Call_Back matches a sign-off to its sender (0x48D84C).
 		if (connection != nullptr && address == connection->Address)
 			return connection->ID;

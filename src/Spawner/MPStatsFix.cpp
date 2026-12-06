@@ -36,7 +36,7 @@ DEFINE_HOOK(0x6497DC, WaitForPlayers_CommandStallStat_Fix, 0x7)
 {
 	enum { Continue = 0x6497E3 };
 
-	int nconn = static_cast<int>(IPXManagerClass::Instance.NumConnections);
+	int nconn = static_cast<int>(IPXManagerClass::Instance().NumConnections);
 	if (nconn > FrameGate::MaxPeers)
 		nconn = FrameGate::MaxPeers;
 

@@ -373,7 +373,7 @@ namespace
 		if (g_tailLast && now - g_tailLast < LockstepTailEveryMs)
 			return;
 		g_tailLast = now;
-		IPXManagerClass::SendFrameSync(&IPXManagerClass::Instance, (short)Game::Network::QueueAIMySent);
+		IPXManagerClass::SendFrameSync(&IPXManagerClass::Instance(), (short)Game::Network::QueueAIMySent);
 		++g_tailSent;
 	}
 
@@ -1668,7 +1668,7 @@ void V5::QueueAI()
 
 	// The replay recorder's steps from Queue_AI_Multiplayer, which this replaces.
 	ReplaySystem::ExternalQueue_BeforeExecute();
-	if (!Execute_DoList(Session_MPlayerMax(), 0, &IPXManagerClass::Instance, nullptr, TheirSyncs()))
+	if (!Execute_DoList(Session_MPlayerMax(), 0, &IPXManagerClass::Instance(), nullptr, TheirSyncs()))
 	{
 		Debug::Log("[V5] Execute_DoList failed at frame %d\n", frame);
 	}

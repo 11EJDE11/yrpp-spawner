@@ -52,7 +52,7 @@ void ProtocolZero::SendResponseTime2()
 	if (ProtocolZero::NextSendFrame >= currentFrame)
 		return;
 
-	const int engineResponseTime = IPXManagerClass::Instance.ResponseTime();
+	const int engineResponseTime = IPXManagerClass::Instance().ResponseTime();
 	if (engineResponseTime <= -1)
 		return;
 

@@ -94,10 +94,10 @@ namespace
 
 	void Sample_Queues()
 	{
-		auto& ipx = IPXManagerClass::Instance;
-		for (int i = 0; i < static_cast<int>(ipx.NumConnections) && i < static_cast<int>(std::size(ipx.Connection)); ++i)
+		auto& ipx = IPXManagerClass::Instance();
+		for (int i = 0; i < static_cast<int>(ipx.NumConnections) && i < IPXManagerClass::ConnectionCapacity; ++i)
 		{
-			const auto* connection = ipx.Connection[i];
+			const auto* connection = ipx.Connection(i);
 			if (!connection || !connection->Queue)
 				continue;
 			if (connection->Queue->SendCount > g_peakSendQueue)
@@ -165,8 +165,8 @@ namespace
 
 	int ConnectionCount()
 	{
-		int nconn = static_cast<int>(IPXManagerClass::Instance.NumConnections);
-		const int arraySize = sizeof(IPXManagerClass::Instance.Connection) / sizeof(IPXManagerClass::Instance.Connection[0]);
+		int nconn = static_cast<int>(IPXManagerClass::Instance().NumConnections);
+		const int arraySize = IPXManagerClass::ConnectionCapacity;
 		if (nconn < 0) nconn = 0;
 		if (nconn > arraySize) nconn = arraySize;
 		return nconn;
@@ -231,7 +231,7 @@ namespace
 
 		for (int i = 0; i < nconn; ++i)
 		{
-			const IPXConnClass* conn = IPXManagerClass::Instance.Connection[i];
+			const IPXConnClass* conn = IPXManagerClass::Instance().Connection(i);
 			if (!conn)
 				continue;
 			Debug::Log("[NetDiag] peer conn=%d id=%d spawnslot=%d name=%ls\n",
@@ -315,7 +315,7 @@ void NetDiagnostics::NoteNoAckPacket(const ConnectionClass* connection, int pack
 			int index = -1;
 			const int nconn = ConnectionCount();
 			for (int i = 0; i < nconn; ++i)
-				if (IPXManagerClass::Instance.Connection[i] == connection)
+				if (IPXManagerClass::Instance().Connection(i) == connection)
 				{
 					index = i;
 					break;
@@ -336,7 +336,7 @@ void NetDiagnostics::LogEvent(const ConnectionClass* connection, const char* wha
 	const int nconn = ConnectionCount();
 	for (int i = 0; i < nconn; ++i)
 	{
-		if (IPXManagerClass::Instance.Connection[i] == connection)
+		if (IPXManagerClass::Instance().Connection(i) == connection)
 		{
 			index = i;
 			break;
@@ -418,7 +418,7 @@ void NetDiagnostics::Tick()
 
 	for (int i = 0; i < nconn; ++i)
 	{
-		const IPXConnClass* conn = IPXManagerClass::Instance.Connection[i];
+		const IPXConnClass* conn = IPXManagerClass::Instance().Connection(i);
 		if (!conn)
 			continue;
 
@@ -510,7 +510,7 @@ void NetDiagnostics::LogBadConnection(const ConnectionClass* connection, int pac
 	int index = -1;
 	const int nconn = ConnectionCount();
 	for (int i = 0; i < nconn; ++i)
-		if (IPXManagerClass::Instance.Connection[i] == connection)
+		if (IPXManagerClass::Instance().Connection(i) == connection)
 		{
 			index = i;
 			break;
@@ -537,7 +537,7 @@ void NetDiagnostics::LogSummary(const char* reason)
 	const int nconn = ConnectionCount();
 	for (int i = 0; i < nconn; ++i)
 	{
-		const auto* c = IPXManagerClass::Instance.Connection[i];
+		const auto* c = IPXManagerClass::Instance().Connection(i);
 		if (!c) continue;
 		resends += c->NumResends;
 		lost += c->NumLost;
@@ -599,7 +599,7 @@ void NetDiagnostics::LogSummary(const char* reason)
 	Debug::Log("[Audit] queues %s frame=%d | peak send=%d receive=%d global=%d | engine overflows send=%u receive=%u"
 		" | orders held for a full queue: sent late=%d waiting=%d dropped=%d | unreliable dropped=%d\n",
 		reason, frame, g_peakSendQueue, g_peakReceiveQueue, g_peakGlobalQueue,
-		(unsigned)IPXManagerClass::Instance.SendOverflows, (unsigned)IPXManagerClass::Instance.ReceiveOverflows,
+		(unsigned)IPXManagerClass::Instance().SendOverflows, (unsigned)IPXManagerClass::Instance().ReceiveOverflows,
 		sentLate, waiting, droppedFull, droppedNoAck);
 
 	Debug::Log("[Audit] bundling %s frame=%d enabled=%d bundles=%d copies_sent=%d"

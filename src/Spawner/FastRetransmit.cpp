@@ -138,8 +138,8 @@ namespace
 
 	int PrivateConnectionCount()
 	{
-		int nconn = static_cast<int>(IPXManagerClass::Instance.NumConnections);
-		const int arraySize = sizeof(IPXManagerClass::Instance.Connection) / sizeof(IPXManagerClass::Instance.Connection[0]);
+		int nconn = static_cast<int>(IPXManagerClass::Instance().NumConnections);
+		const int arraySize = IPXManagerClass::ConnectionCapacity;
 		if (nconn < 0) nconn = 0;
 		if (nconn > arraySize) nconn = arraySize;
 		return nconn;
@@ -153,7 +153,7 @@ namespace
 
 		const int nconn = PrivateConnectionCount();
 		for (int i = 0; i < nconn; ++i)
-			if (IPXManagerClass::Instance.Connection[i] == connection)
+			if (IPXManagerClass::Instance().Connection(i) == connection)
 				return true;
 		return false;
 	}

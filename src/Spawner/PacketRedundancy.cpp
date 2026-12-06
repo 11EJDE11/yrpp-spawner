@@ -105,13 +105,13 @@ namespace
 		if (!connection)
 			return -1;
 
-		int nconn = static_cast<int>(IPXManagerClass::Instance.NumConnections);
-		const int arraySize = sizeof(IPXManagerClass::Instance.Connection) / sizeof(IPXManagerClass::Instance.Connection[0]);
+		int nconn = static_cast<int>(IPXManagerClass::Instance().NumConnections);
+		const int arraySize = IPXManagerClass::ConnectionCapacity;
 		if (nconn > arraySize) nconn = arraySize;
 
 		for (int i = 0; i < nconn; ++i)
 		{
-			const IPXConnClass* conn = IPXManagerClass::Instance.Connection[i];
+			const IPXConnClass* conn = IPXManagerClass::Instance().Connection(i);
 			if (conn != connection)
 				continue;
 

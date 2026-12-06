@@ -528,7 +528,7 @@ void Spawner::InitNetwork()
 	UDPInterfaceClass::Instance->StartListening();
 	UDPInterfaceClass::Instance->DiscardInBuffers();
 	UDPInterfaceClass::Instance->DiscardOutBuffers();
-	IPXManagerClass::Instance.SetTiming(60, -1, 600, 1);
+	IPXManagerClass::Instance().SetTiming(60, -1, 600, 1);
 
 	Game::Network::PlanetWestwoodStartTime = time(NULL);
 	Game::Network::GameStockKeepingUnit = 0x2901;
