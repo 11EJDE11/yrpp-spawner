@@ -186,7 +186,10 @@ DEFINE_HOOK(0x657DA0, RadarClass_DiplomacyDialog_Wheel, 0x8)
 	{
 		Page = page;
 		ShowAllRows(hDlg);
-		SendMessageA(hDlg, InitMessage, 0, 0);
+
+		// The dialog's own set-up of the rows' buttons, called directly: this hook passes it through.
+		using DialogProc = LRESULT(__stdcall*)(HWND, UINT, WPARAM, LPARAM);
+		reinterpret_cast<DialogProc>(0x657DA0)(hDlg, InitMessage, 0, 0);
 		InvalidateRect(hDlg, nullptr, TRUE);
 	}
 
@@ -202,7 +205,20 @@ DEFINE_HOOK(0x658640, RadarClass_DiplomacyDialog_FillRows, 0x8)
 	GET_STACK(HWND, hDlg, 0x4);
 
 	for (int row = 0; row < Rows; ++row)
-		FillRow(hDlg, row, RowHouse(row));
+	{
+		HouseClass* const pHouse = RowHouse(row);
+		FillRow(hDlg, row, pHouse);
+
+		// An empty row (the last page) shows nothing; its flag would otherwise keep the last one drawn.
+		if (row > 0 && !pHouse)
+		{
+			for (const int id : { AllyIDs[row], ChatIDs[row], FlagID(row) })
+			{
+				if (HWND hItem = GetDlgItem(hDlg, id))
+					ShowWindow(hItem, SW_HIDE);
+			}
+		}
+	}
 
 	ShowPageText(hDlg, Others());
 	return reinterpret_cast<DWORD>(&Return4);
