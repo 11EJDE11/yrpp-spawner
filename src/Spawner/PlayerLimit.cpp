@@ -642,6 +642,42 @@ DEFINE_HOOK(0x487180, CellClass_DisguiseSensors_RemOfHouse, 0xC)
 
 #pragma endregion
 
+#pragma region Header start points
+
+// [Header] NumberStartingPoints / Waypoint1..N (the map list's preview spots) are read into
+// ScenarioClass::StartingPoints, which holds 8, with no bound: ScenarioClass::Read_Start_Points (0x689D30)
+// and ScenarioClass::Read_INI (0x689E90). A map declaring more - a 30-spot map written by a map editor -
+// overwrote HouseIndices, HouseHomeCells, the mission timer and its text pointer, and the shroud, fog and
+// ice timers after it. The count is stored as at most 8 (both reads, at "mov [esi+113Ch], eax"), so every
+// reader of it, the preview's included, stays in the table. The game's own start spots are the map's
+// waypoints, read elsewhere (see Read_Scenario_INI_AssignStartSpots).
+namespace
+{
+	void ClampHeaderStartPoints(REGISTERS* R)
+	{
+		const int count = static_cast<int>(R->EAX());
+		if (count > 8)
+		{
+			Debug::Log("[PlayerLimit] [Header] NumberStartingPoints=%d read as 8 (the table holds 8)\n", count);
+			R->EAX(8);
+		}
+	}
+}
+
+DEFINE_HOOK(0x689E1D, ScenarioClass_ReadStartPoints_AtMost8, 0x6)
+{
+	ClampHeaderStartPoints(R);
+	return 0;
+}
+
+DEFINE_HOOK(0x689F40, ScenarioClass_ReadINI_StartPointsAtMost8, 0x6)
+{
+	ClampHeaderStartPoints(R);
+	return 0;
+}
+
+#pragma endregion
+
 #pragma region Player at A-AD
 
 // A map names the house at a start spot by a house number from 4475: "<Player @ A>" (4475) to "<Player @ H>"
@@ -739,13 +775,23 @@ DEFINE_HOOK(0x510FB0, PlayerAt_FromName_AllSpots, 0x5)
 	return 0x510FA2; // ret
 }
 
-// HouseClass::FindByCountryIndex (fastcall, ecx = the number). Ares' trigger events take a house number as
-// Player @ only for A-H (YRpp's inline HouseClass::Index_IsMP) and look any other up here as a country:
-// Player @ I-AD are answered here with the house at their spot.
+// HouseClass::FindByCountryIndex (fastcall, ecx = the number). Phobos' trigger code (TAction 505/506, its
+// TEvents) takes a house number as Player @ only for A-H (YRpp's inline HouseClass::Index_IsMP, 4475-4482)
+// and looks any other up here as a country, so for Phobos Player @ I-AD are answered here with the house at
+// their spot. The engine's own callers are left as they are: its trigger events look the house up only
+// here, which finds no house for any Player @ number, A-H included (Ares 3.0p1 resolves Player @ itself,
+// through 0x510F60 / 0x510ED0, for "spy as house" only), so I-AD stay exactly as A-H are there.
 DEFINE_HOOK(0x502D30, HouseClass_FindByCountryIndex_PlayerAt, 0x9)
 {
 	GET(int, id, ECX);
+	GET_STACK(DWORD, returnAddress, 0x0);
 	if (!PlayerAt::Is(id) || id <= 4482)
+		return 0;
+
+	static const auto pImage = reinterpret_cast<const BYTE*>(GetModuleHandleA(nullptr));
+	static const DWORD imageSize = reinterpret_cast<const IMAGE_NT_HEADERS32*>(pImage
+		+ reinterpret_cast<const IMAGE_DOS_HEADER*>(pImage)->e_lfanew)->OptionalHeader.SizeOfImage;
+	if (returnAddress - reinterpret_cast<DWORD>(pImage) < imageSize)
 		return 0;
 
 	const int index = PlayerAt::HouseAtSpot(id - PlayerAt::First);
