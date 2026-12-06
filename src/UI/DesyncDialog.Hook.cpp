@@ -236,6 +236,14 @@ static __declspec(naked) void Execute_DoList_Skip()
 }
 
 /**
+ *  The engine's own out-of-sync dump (Execute_DoList, when MPDEBUG is on) writes one SYNC file per
+ *  frame slot: 256 files (~180 MB, a freeze of seconds) that differ only in the random number each
+ *  draws. Where this spawner writes the dump itself it writes one; this makes the engine's loop
+ *  (mov edi, 100h at 0x64CC70) run once too, for a desync this file doesn't handle (a V5 game's).
+ */
+DEFINE_PATCH(0x64CC71, 0x01, 0x00, 0x00, 0x00);
+
+/**
  *  Execute_DoList entry: detect desync and, if any, run the dialog. The 4th arg
  *  (skip_crc) is the engine's initial CRC-skip window; respect it so a new game
  *  does not falsely desync. On "continue" let the original run (out-of-sync

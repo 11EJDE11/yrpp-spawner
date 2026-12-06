@@ -473,19 +473,22 @@ namespace
 		const int countBefore = doList.Count;
 
 		const int added = Breakup_Receive_Packet(buf.data(), (int)buf.size());
-		if (added < 0)
-		{
-			Debug::Log("[V5] DoList full while unpacking frame %d house %d\n", frame, house);
-			return false;
-		}
 
 		// The first entry is the FRAMEINFO header itself. It carries no CRC in V5 (the server
-		// compares CRCs), so mark it done before Execute_DoList can compare it.
+		// compares CRCs), so mark it done before Execute_DoList can compare it - also when the
+		// unpacking failed part way, or the engine compares an empty CRC and shows its own desync
+		// box (final65).
 		if (doList.Count > countBefore)
 		{
 			auto* header = DoListEntry(headerIndex);
 			if (header->Type == EventType::FrameInfo)
 				header->IsExecuted = true;
+		}
+
+		if (added < 0)
+		{
+			Debug::Log("[V5] DoList full while unpacking frame %d house %d\n", frame, house);
+			return false;
 		}
 
 		if (added - 1 > 0)
@@ -501,6 +504,11 @@ namespace
 			// Peek-by-pop: frames come out in order and only once closed.
 			if (V5Net::ClosedThrough() < 0)
 				return;
+			// Every frame up to the one the game runs next is in and the DoList is nearly full: the rest
+			// wait until the game has run some. Checked before taking a frame, as this runs again while
+			// the game waits (final65: checked only after one, a player 900 frames behind still filled it).
+			if (g_lastInjected >= (int)Unsorted::CurrentFrame && DoListNearlyFull())
+				return;
 			if (!V5Net::PopFrame(frame))
 				break;
 
@@ -512,9 +520,6 @@ namespace
 
 			g_lastInjected = frame.Number;
 			if (frame.Number >= upTo)
-				break;
-			// Every frame up to the one the game runs next is in; the rest wait until there's room.
-			if (frame.Number >= (int)Unsorted::CurrentFrame && DoListNearlyFull())
 				break;
 		}
 	}
