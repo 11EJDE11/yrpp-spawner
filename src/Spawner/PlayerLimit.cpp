@@ -223,6 +223,7 @@ namespace
 	// The houses of this scenario were placed here, not by the engine: each house's cell, by house index.
 	bool PlacedHere = false;
 	std::vector<CellStruct> PlacedCells;
+	std::vector<int> PlacedSpots;
 
 	// Spawner::AssignHouses gives every spectator StartingPoint -1 (HouseClass::Observer is only one of them).
 	bool IsPlaced(const HouseClass* pHouse)
@@ -368,12 +369,14 @@ namespace
 			table[i] = i < count ? spotHouse[i] : -1;
 
 		PlacedCells.assign(HouseClass::Array.Count, CellStruct::Empty);
+		PlacedSpots.assign(HouseClass::Array.Count, -2);
 		for (const auto pHouse : HouseClass::Array)
 		{
 			if (!pHouse->Type->MultiplayPassive)
 			{
 				pHouse->StartingPoint = spotOf[pHouse->ArrayIndex];
 				PlacedCells[pHouse->ArrayIndex] = pHouse->BaseSpawnCell;
+				PlacedSpots[pHouse->ArrayIndex] = pHouse->StartingPoint;
 			}
 		}
 	}
@@ -417,9 +420,12 @@ DEFINE_HOOK(0x68754B, Read_Scenario_INI_AssignStartSpots, 0x6)
 }
 
 // split_from_Read_Scenario_INI asks GameMode to place the houses again (vtable +0x84) before it makes
-// their starting units: the base cells were cleared in between, and the engine would also move every
+// their starting units: the base cells were cleared in between (and the houses may have been made
+// again, through ScenarioClass::Read_INI, with StartingPoint -2), and the engine would also move every
 // house it can't find in the 16-entry table. When they were placed here, put them back where they were
-// instead. ecx = GameMode; skips "mov eax, [ecx]; push ebx; call [eax+84h]".
+// instead: the base cell and the spot, which is how a house at a spot past the table's 16 is told from a
+// spectator (-1, HouseClass::IsInitiallyObserver).
+// ecx = GameMode; skips "mov eax, [ecx]; push ebx; call [eax+84h]".
 DEFINE_HOOK(0x686928, Read_Scenario_INI_AssignStartSpotsAgain, 0x9)
 {
 	if (!PlacedHere)
@@ -434,6 +440,9 @@ DEFINE_HOOK(0x686928, Read_Scenario_INI_AssignStartSpotsAgain, 0x9)
 				Debug::Log("[PlayerLimit] house %d base cell %d,%d back to %d,%d\n", index, pHouse->BaseSpawnCell.X, pHouse->BaseSpawnCell.Y, PlacedCells[index].X, PlacedCells[index].Y);
 			pHouse->SetBaseSpawnCell(PlacedCells[index]);
 		}
+
+		if (index >= 0 && index < (int)PlacedSpots.size() && !pHouse->Type->MultiplayPassive)
+			pHouse->StartingPoint = PlacedSpots[index];
 	}
 
 	return 0x686931;
