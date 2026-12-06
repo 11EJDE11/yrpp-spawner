@@ -30,6 +30,7 @@ public:
 	bool SingleProcAffinity;
 	bool SkipScoreScreen;
 	bool SinglePlayerZoom;
+	bool TeamColors; // [Options] TeamColors: start games with team colours on (the client's game options)
 	bool SpeedControl;
 
 	// Video
@@ -59,6 +60,7 @@ public:
 		, SingleProcAffinity { true }
 		, SkipScoreScreen { false }
 		, SinglePlayerZoom { false }
+		, TeamColors { false }
 		, SpeedControl { false }
 
 		// Video
