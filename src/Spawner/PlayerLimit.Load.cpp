@@ -34,6 +34,7 @@
 #include "PlayerLimit.h"
 #include "Limits.h"
 #include "Spawner.h"
+#include "LoadWatch.h"
 
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
@@ -153,6 +154,15 @@ double PlayerLimit::LoadProgress(int player)
 	return Progress(&ProgressScreenClass::Instance, player);
 }
 
+void PlayerLimit::MarkPlayerLoaded(int player)
+{
+	auto& screen = ProgressScreenClass::Instance;
+	if (player >= 0 && player < EngineRows)
+		screen.PlayerProgresses[player] = screen.MainProgress;
+	else if (player >= EngineRows && player < (int)std::size(MoreProgress))
+		MoreProgress[player] = screen.MainProgress;
+}
+
 void PlayerLimit::MarkMoreLoaded(double progress)
 {
 	for (int player = EngineRows; player < (int)std::size(MoreProgress); ++player)
@@ -250,7 +260,10 @@ static double __fastcall ProgressScreen_ProgressLeft(ProgressScreenClass* pThis,
 	for (int i = 0; i < players; ++i)
 		sum += Progress(pThis, i);
 
-	return sum / players / pThis->MainProgress;
+	// Short of done while the loading screen counts down on a player (LoadWatch): nobody leaves it
+	// until the game master has dropped them or they have recovered.
+	const double left = sum / players / pThis->MainProgress;
+	return LoadWatch::Holding() ? std::min(left, 0.998) : left;
 }
 DEFINE_FUNCTION_JUMP(LJMP, 0x6433D0, ProgressScreen_ProgressLeft);
 

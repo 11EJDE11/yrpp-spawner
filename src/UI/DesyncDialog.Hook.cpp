@@ -20,6 +20,7 @@
 // Hooks that wire the desync dialog into the engine's networking, layout and
 // owner-draw, mainly around Network_Call_Back (0x48D1E0) and Execute_DoList.
 
+#include <Spawner/LoadWatch.h>
 #include "DesyncDialog.h"
 #include "DesyncDialog.Resource.h"
 
@@ -170,7 +171,7 @@ DEFINE_HOOK(0x48DAC4, NetworkCallBack_DesyncPacket, 0x5)
 	auto* const address = reinterpret_cast<IPXAddressClass*>(&SessionClass::GlobalReceiveAddress);
 
 	if (DesyncDialog.Handle_Global_Packet(packet, address) || KickAgreement::Handle_Global_Packet(packet, *address)
-		|| V5HostClocked::HandleGlobalPacket(packet, address))
+		|| V5HostClocked::HandleGlobalPacket(packet, address) || LoadWatch::HandleGlobalPacket(packet, address))
 		return SkipDefaultHandler;
 
 	return 0; // not one of ours: run the engine's Process_Global_Packet

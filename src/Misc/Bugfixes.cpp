@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/LoadWatch.h>
 #include <Utilities/Macro.h>
 #include <ProgressScreenClass.h>
 #include <Spawner/Limits.h>
@@ -116,6 +117,7 @@ DEFINE_HOOK(0x48DAA3, NetworkCallBack_ProgressNeverBack, 0x6)
 
 	GET(int, index, ESI);
 	const int percent = static_cast<int>(SessionClass::GlobalReceivePacket.Chat.ID);
+	LoadWatch::Heard(index);
 
 	auto& screen = ProgressScreenClass::Instance;
 	const double scale = *reinterpret_cast<const double*>(reinterpret_cast<const char*>(&screen) + 0x48);
