@@ -479,6 +479,22 @@ DEFINE_HOOK(0x55DDAA, MainLoop_NetStress, 0x5)
 		do { QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 1000 < (long long)ms * f.QuadPart);
 	}
 
+	// SyncDumpMain=F: the sync-debug dump from here, at frame F, live or in playback (the Execute_DoList
+	// hook above can be pre-empted by the other hooks at its address), to compare the two.
+	static int dumpAt = -2;
+	if (dumpAt == -2)
+		dumpAt = GetPrivateProfileIntA("NetStress", "SyncDumpMain", -1, ".\\spawn.ini");
+	if (dumpAt >= 0 && frame >= dumpAt && pPlayer)
+	{
+		dumpAt = -1;
+		EventClass event(0, EventType::FrameInfo);
+		event.Frame = frame;
+		const Randomizer random = ScenarioClass::Instance->Random;
+		Debug::Log("[NetStress] Writing the sync-debug dump from the main loop at frame %d.\n", frame);
+		EventClass::Print_CRCs_Current_Player(&event);
+		ScenarioClass::Instance->Random = random;
+	}
+
 	// Beacons in a skirmish too (BeaconAll), once per frame.
 	static int beaconFrame = -1;
 	if (pPlayer && frame != beaconFrame && !ReplaySystem::IsPlaybackActive())
@@ -602,8 +618,12 @@ DEFINE_HOOK(0x64C380, Execute_DoList_NetStressSyncDump, 0xA)
 {
 	using namespace NetStress;
 
-	if (!Config.Loaded || Config.SyncDumpFrame < 0 || Unsorted::CurrentFrame != Config.SyncDumpFrame
-		|| !ReplaySystem::IsPlaybackActive())
+	// In a live game too (SyncDumpLive=1), to compare with a playback's dump of the same frame.
+	if (!Config.Loaded)
+		LoadConfig();
+
+	if (Config.SyncDumpFrame < 0 || Unsorted::CurrentFrame != Config.SyncDumpFrame
+		|| (!ReplaySystem::IsPlaybackActive() && GetPrivateProfileIntA("NetStress", "SyncDumpLive", 0, ".\\spawn.ini") == 0))
 		return 0;
 
 	Config.SyncDumpFrame = -1;
