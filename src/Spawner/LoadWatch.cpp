@@ -25,13 +25,15 @@
 // than wait, and a player finishing just as the time ran out could be dropped by some machines and not
 // others, a game split at frame 0.
 //
-// Here every machine notes when it last heard from each player (their progress reports come every
-// second once they've loaded) and when their progress last moved. The game master, if one of them is
-// quiet or stuck, puts a 10 second countdown on everyone's loading screen; if they recover it goes,
-// otherwise the master drops them, and everyone does. Nobody leaves the loading screen while a
-// countdown runs, so all start with the same players. A player stuck loading has, all told, as long
-// as the engine gave it (ConnTimeout); one that has closed the game goes in about 15 seconds. The
-// engine's own timeout stays as it was, for a master that is itself the one missing.
+// Here every machine notes when it last heard from each player and when their progress last moved.
+// The game master puts a 10 second countdown on everyone's loading screen for a player who has loaded
+// and then gone quiet for 8 seconds (closed the game, lost the connection: once loaded a player reports
+// every second), or one whose progress hasn't moved for as long as the engine's own wait allows
+// (ConnTimeout, counting the countdown) - a player still loading, or whose game hasn't started, is
+// judged only by that, as a busy PC can be silent for half a minute while it loads. If they recover the
+// countdown goes; otherwise the master drops them, and everyone does. Nobody leaves the loading screen
+// while a countdown runs, so all start with the same players. The engine's own timeout stays as it was,
+// for a master that is itself the one missing.
 //
 // A dropped player's progress is set to complete, so the wait can end, and its connection goes when
 // the wait returns, as the engine drops players who didn't load (Destroy_Connection, the house dies
@@ -69,8 +71,11 @@ namespace
 {
 	constexpr int MaxIndex = Limits::MaxPlayers;
 	constexpr DWORD CountdownMs = 10000;
-	constexpr DWORD GoneLoadingMs = 10000; // nothing heard from a player still loading
-	constexpr DWORD GoneLoadedMs = 5000;   // from one that has loaded: it reports every second
+	// Nothing heard from a player who has loaded: it reports every second while it waits. A player
+	// still loading, or whose game hasn't even started, can be silent for long stretches on a busy PC
+	// (three games starting on one PC sent nothing for over 25 s), so it is judged only by its
+	// progress, which mustn't stop for as long as the engine's own wait allows.
+	constexpr DWORD GoneLoadedMs = 8000;
 	constexpr DWORD ResendMs = 1000;
 	constexpr DWORD DropResendMs = 300;
 	constexpr DWORD DropResendForMs = 3000;
@@ -86,6 +91,7 @@ namespace
 		int House = -1;
 		wchar_t Name[21] = {};
 		int Slot = -1;            // its peer slot (NetHack's address 1.0.0.0 + slot)
+		bool EverHeard = false;   // a progress report or any datagram has come from it
 		DWORD Heard = 0;          // last progress report from it
 		double Progress = -1;
 		DWORD Moved = 0;          // when its progress last moved
@@ -163,6 +169,7 @@ namespace
 			}
 			p.Heard = now;
 			p.Moved = now;
+			p.EverHeard = PacketBundling::LastReceived(p.Slot) != 0;
 			p.Progress = ProgressOf(i);
 		}
 
@@ -187,15 +194,19 @@ namespace
 
 	bool IsGone(int index, DWORD now)
 	{
-		const auto& p = g_players[index];
+		auto& p = g_players[index];
 		if (!p.Known || p.IsDropped || p.House == Me())
 			return false;
+
 		// Anything that came from it: its progress reports, and every datagram the spawner saw.
-		DWORD heard = p.Heard;
 		const DWORD datagram = PacketBundling::LastReceived(p.Slot);
+		p.EverHeard |= datagram != 0;
+		DWORD heard = p.Heard;
 		if (datagram && static_cast<long>(datagram - heard) > 0)
 			heard = datagram;
-		return static_cast<long>(now - heard) > static_cast<long>(Loaded(index) ? GoneLoadedMs : GoneLoadingMs);
+		const long silent = static_cast<long>(now - heard);
+
+		return Loaded(index) && silent > static_cast<long>(GoneLoadedMs);
 	}
 
 	// The game master decides. If it is the one missing, nobody does, and the engine's own wait
@@ -316,7 +327,10 @@ namespace
 void LoadWatch::Heard(int index)
 {
 	if (index >= 0 && index < MaxIndex)
+	{
 		g_players[index].Heard = GetTickCount();
+		g_players[index].EverHeard = true;
+	}
 }
 
 void LoadWatch::Tick()
@@ -350,14 +364,21 @@ void LoadWatch::Tick()
 			continue;
 
 		const bool loaded = progress >= 0.999;
-		const char why = IsGone(i, now) ? WhyGone : (!loaded && now - p.Moved > StuckMs()) ? WhyStuck : WhyNone;
+		// Not loaded and no progress for the engine's time: "not responding" if nothing has ever come
+		// from it, else "stopped loading".
+		const bool gone = IsGone(i, now); // also notes whether anything has ever come from it
+		const bool stuck = !loaded && now - p.Moved > StuckMs();
+		const char why = gone ? WhyGone : stuck ? (p.EverHeard ? WhyStuck : WhyGone) : WhyNone;
 
 		if (why != WhyNone && !p.Deadline)
 		{
 			p.Deadline = now + CountdownMs;
 			p.Why = why;
-			Debug::Log("[LoadWatch] %ls (house %d): %s; dropping in %u s unless it recovers\n", p.Name, p.House,
-				why == WhyGone ? "nothing heard" : "loading stopped", CountdownMs / 1000);
+			const DWORD datagram = PacketBundling::LastReceived(p.Slot);
+			Debug::Log("[LoadWatch] %ls (house %d): %s; dropping in %u s unless it recovers "
+				"(progress %.3f, moved %u ms ago, report %u ms ago, datagram %s%u ms ago, slot %d, ever heard %d)\n",
+				p.Name, p.House, why == WhyGone ? "nothing heard" : "loading stopped", CountdownMs / 1000, progress,
+				now - p.Moved, now - p.Heard, datagram ? "" : "never ", datagram ? now - datagram : 0u, p.Slot, p.EverHeard ? 1 : 0);
 			Send(KindCountdown, p.House, CountdownMs / 1000, why);
 			p.LastSent = now;
 		}
@@ -539,7 +560,9 @@ bool LoadWatch::HandleGlobalPacket(const ExtGlobalPacketType* packet, const IPXA
 			break;
 		}
 	}
-	if (from < 0 || from != packet->LoadWatch.FromID || from != Master())
+	// The master's word; while this machine doesn't know who that is yet (its announcement comes as the
+	// game starts), any player's.
+	if (from < 0 || from != packet->LoadWatch.FromID || (Master() >= 0 && from != Master()))
 	{
 		char why[96];
 		sprintf_s(why, "from house %d (says %d), the game master is %d", from, packet->LoadWatch.FromID, Master());

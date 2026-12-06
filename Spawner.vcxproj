@@ -68,6 +68,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\QuickExit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Radar.CameraDrag.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\SavedGamesInSubdir.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\TeamColors.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\SilentCheer.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\SkipCreateAppMutex.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\SkipScoreScreen.cpp" />
@@ -216,6 +217,7 @@
     <ClInclude Include="$(ThisDir)\src\Spawner\GlobalPacketExt.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\KickAgreement.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\LoadWatch.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\TeamColors.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\V5\V5.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\V5\V5Host.h" />
     <ClInclude Include="$(ThisDir)\src\Spawner\V5\V5HostClocked.h" />
