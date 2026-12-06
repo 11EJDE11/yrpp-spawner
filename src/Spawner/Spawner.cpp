@@ -20,6 +20,7 @@
 #include <Main.h>
 #include "Spawner.h"
 #include "NetHack.h"
+#include "PlayerLimit.h"
 #include "ProtocolZero.h"
 #include "ProtocolZero.LatencyLevel.h"
 #include "FrameGate.h"
@@ -71,6 +72,23 @@ void Spawner::Init()
 	auto pINI = CCINIClass::LoadINIFile(SpawnerConfig::FileName);
 	Spawner::Config->LoadFromINIFile(pINI);
 	CCINIClass::UnloadINIFile(pINI);
+
+	// A game of more than 8 players needs the engine's network state, sized for 8, moved and enlarged.
+	int players = 0;
+	int humans = 0;
+	for (const auto& player : Spawner::Config->Players)
+	{
+		if (player.IsHuman)
+			++humans;
+		if (player.IsHuman || player.Country >= 0)
+			++players;
+	}
+
+	if (players > 8 || humans > 8)
+	{
+		if (!PlayerLimit::MoveNetArrays() && humans > 8)
+			Debug::Log("[PlayerLimit] %d humans, but the network state could not be moved: expect trouble\n", humans);
+	}
 }
 
 bool Spawner::StartGame()

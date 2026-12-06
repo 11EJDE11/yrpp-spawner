@@ -51,7 +51,7 @@ namespace
 
 	int ChatMaskCapacity()
 	{
-		return (int)std::size(Game::ChatMask);
+		return Game::ChatMaskCount;
 	}
 
 	bool Listed(const HouseClass* pHouse)

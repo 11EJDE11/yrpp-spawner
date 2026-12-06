@@ -64,8 +64,8 @@ DEFINE_HOOK(0x6497DC, WaitForPlayers_CommandStallStat_Fix, 0x7)
 	if (culprit < 0)
 		culprit = fallback;
 
-	if (culprit >= 0)
-		++SessionClass::Instance.MPStats[culprit].CommandCoundStalls;
+	if (culprit >= 0 && culprit < SessionClass::MPStatsCount)
+		++SessionClass::MPStats()[culprit].CommandCoundStalls;
 
 	return Continue;
 }
