@@ -36,6 +36,14 @@ namespace MPDebugPages
 		return std::max(1, width / 100 - 1);
 	}
 
+	// The page, read once per drawing of the panel (Turn), so a drawing never mixes two pages.
+	DWORD Tick = 0;
+
+	void Turn()
+	{
+		Tick = GetTickCount();
+	}
+
 	int First()
 	{
 		const int count = static_cast<int>(IPXManagerClass::Instance().NumConnections);
@@ -44,7 +52,7 @@ namespace MPDebugPages
 			return 0;
 
 		const int pages = (count + perPage - 1) / perPage;
-		return static_cast<int>((GetTickCount() / 4000) % pages) * perPage;
+		return static_cast<int>((Tick / 4000) % pages) * perPage;
 	}
 
 	// The x of a connection's column, or -1 if it is not on the page shown.
@@ -89,6 +97,7 @@ DEFINE_HOOK(0x55F667, MPDebugPrint_DrawEventQueueDelay, 0x5)
 
 	// This hook covers "mov ecx, offset Ipx" (5 bytes), which a 30-player game moves: load it here.
 	R->ECX(&IPXManagerClass::Instance());
+	MPDebugPages::Turn();
 
 	const auto delay = *reinterpret_cast<const int*>(0x8373A0);
 	if (delay == -1)
@@ -135,7 +144,8 @@ DEFINE_PATCH(0x55F2E2, 0x83, 0xC4, 0x08) // Replace the original FillRect call w
 DEFINE_HOOK(0x649C43, MPDebug_RestoreStallIndicatorBackground, 0x7)
 {
 	GET(DSurface*, pSurface, ECX);
-	RectangleStruct rect { 100, 420 /* 400 */, 100 * std::max(1, MPDebugPages::Shown()), 4 };
+	// Every column a page can have: bars drawn on a fuller page stay otherwise.
+	RectangleStruct rect { 100, 420 /* 400 */, 100 * MPDebugPages::PerPage(), 4 };
 	pSurface->CopyFromPart(&rect, DSurface::Composite, &rect, false, true);
 
 	return 0x649C7D;

@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Misc/TeamColors.h>
 #include "InGameChat.h"
 
 #include <Spawner/Spawner.h>
@@ -346,7 +347,7 @@ DEFINE_HOOK(0x48D92B, NetworkCallBack_NetMessage_Print, 0x5)
 	if (pRecordHouse)
 	{
 		ReplaySystem::RecordChatMessage(houseIndex, pRecordHouse->UIName,
-			GlobalPacket_NetMessage::Instance.Message, pRecordHouse->ColorSchemeIndex, ReceivedSalt(),
+			GlobalPacket_NetMessage::Instance.Message, TeamColors::RealColor(pRecordHouse), ReceivedSalt(),
 			label, recipients);
 	}
 
@@ -411,7 +412,7 @@ DEFINE_HOOK(0x55F0A8, MessageInput_Print, 0x5)
 			ReplaySystem::QueueChatFingerprint(OutgoingSalt, pHouse->ArrayIndex, GlobalPacket_NetMessage::Instance.Message);
 
 		ReplaySystem::RecordChatMessage(pHouse->ArrayIndex, GlobalPacket_NetMessage::Instance.PlayerName,
-			GlobalPacket_NetMessage::Instance.Message, pHouse->ColorSchemeIndex, HasOutgoingSalt ? OutgoingSalt : nullptr,
+			GlobalPacket_NetMessage::Instance.Message, TeamColors::RealColor(pHouse), HasOutgoingSalt ? OutgoingSalt : nullptr,
 			OutgoingLabel, OutgoingRecipients);
 	}
 

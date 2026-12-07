@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Misc/TeamColors.h>
 #include <Spawner/PlayerLimit.h>
 #include <Spawner/Spawner.Config.h>
 #include "ReplayStatistics.h"
@@ -291,7 +292,7 @@ namespace ReplaySystem::Statistics
 			// Fixed arrays that need not be terminated: copy a bounded prefix, keep the terminator.
 			wmemcpy(record.Name, pHouse->UIName, std::size(record.Name) - 1);
 			memcpy(record.Country, pHouse->Type->ID, sizeof(record.Country) - 1);
-			record.ColorSchemeIndex = pHouse->ColorSchemeIndex;
+			record.ColorSchemeIndex = TeamColors::RealColor(pHouse);
 			record.SpawnPosition = pHouse->GetSpawnPosition();
 			record.Allies = pHouse->Allies.data;
 			record.Flags = HouseFlags(pHouse);

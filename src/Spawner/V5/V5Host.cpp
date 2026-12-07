@@ -86,10 +86,10 @@ namespace
 	constexpr int CopySpacingMs = 6;
 	constexpr int DisconnectSeconds = 30;
 	constexpr int MinFps = 15;
-	// A game of more than 8 players doesn't slow below this for one slow computer: that player's game
-	// runs behind instead (its own orders wait longer), told after BehindNoticeSeconds and removed
-	// after BehindRemoveSeconds. With 30 players there is nearly always one slow computer.
-	constexpr int BigGamePlayers = 8;
+	// A game of more than 8 human players (Config::BigGame) doesn't slow below this for one slow
+	// computer: that player's game runs behind instead (its own orders wait longer), and the others go
+	// on at the speed the rest can keep. It is told after BehindNoticeSeconds and removed after
+	// BehindRemoveSeconds. With 30 players there is nearly always one slow computer.
 	constexpr int BigGameFloorFps = 45;
 	constexpr int BehindNoticeSeconds = 20;
 	constexpr int BehindRemoveSeconds = 60;
@@ -1311,13 +1311,23 @@ namespace
 
 	bool BigGame()
 	{
-		return (int)g_slots.size() > BigGamePlayers;
+		return g_config.BigGame;
 	}
 
 	// The lowest speed the clock goes to: in a big game, 45 fps (or the game's own speed if lower).
 	double FloorFps()
 	{
 		return BigGame() ? std::min<double>(BigGameFloorFps, g_nominalFps) : (double)MinFps;
+	}
+
+	double SlotFps(const Slot& s);
+
+	// In a big game, a computer that can't keep up even at the floor: it runs behind on its own, and
+	// neither sets the speed nor holds it down.
+	bool LagsAlone(const Slot& s)
+	{
+		const double own = SlotFps(s);
+		return BigGame() && own > 0 && own < FloorFps();
 	}
 
 	// The game speed every player's computer can keep up with, from what each reports a frame
@@ -1328,7 +1338,7 @@ namespace
 		double best = 0;
 		for (auto& [house, s] : g_slots)
 		{
-			if (!s.Active() || s.DisconnectNotified || s.LogicX10 + s.RenderX10 <= 0)
+			if (!s.Active() || s.DisconnectNotified || s.LogicX10 + s.RenderX10 <= 0 || LagsAlone(s))
 				continue;
 			const double cost = (s.LogicX10 + s.RenderX10) / 10.0;
 			const double fps = 1000.0 / (cost * CostMargin);
@@ -1380,11 +1390,14 @@ namespace
 
 		// A big game runs on without a computer that can't keep up at the floor: tell everyone when it
 		// is well behind, and remove it when it is a minute behind (its orders would come that late).
+		// Not this machine's own player (the sequencer would remove itself), and not a fast computer
+		// behind after a network gap, which catches up by itself.
 		if (BigGame() && fps > 0)
 		{
 			for (auto& [house, s] : g_slots)
 			{
-				if (!s.Active() || s.DisconnectNotified)
+				if (!s.Active() || s.DisconnectNotified || s.Peer == V5Host::LocalPeer || CatchesUpAlone(s, fps)
+					|| now - s.LastHeard > std::chrono::seconds(2))
 					continue;
 
 				const double seconds = s.Behind / fps;
@@ -1414,7 +1427,7 @@ namespace
 			if (!s.Active() || s.DisconnectNotified)
 				continue;
 
-			const bool alone = CatchesUpAlone(s, fps);
+			const bool alone = CatchesUpAlone(s, fps) || LagsAlone(s);
 			if (s.Behind > 4 && !alone)
 				allCaughtUp = false;
 
@@ -1460,7 +1473,7 @@ namespace
 			// Persistently: a burst of frames after a network hitch puts a client briefly behind and
 			// clears within a second; that mustn't slow the game for everyone.
 			const double far = std::max(8.0, fps / 4);
-			if (!s.Active() || s.DisconnectNotified || s.Behind <= far || CatchesUpAlone(s, fps))
+			if (!s.Active() || s.DisconnectNotified || s.Behind <= far || CatchesUpAlone(s, fps) || LagsAlone(s))
 			{
 				s.FarBehindSince = {};
 				continue;

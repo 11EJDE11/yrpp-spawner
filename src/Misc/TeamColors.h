@@ -19,6 +19,8 @@
 
 #pragma once
 
+class HouseClass;
+
 // Team colours: the player's team keeps its colours, each enemy team shows in one colour.
 namespace TeamColors
 {
@@ -34,6 +36,9 @@ namespace TeamColors
 
 	// The statistics are sent: the real colours stay from here on.
 	void GameOver();
+
+	// A house's real colour, for whatever records it (replays): its ColorSchemeIndex may hold a team colour.
+	int RealColor(const HouseClass* pHouse);
 
 	void RegisterCommand();
 }

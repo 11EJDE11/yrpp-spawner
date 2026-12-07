@@ -26,14 +26,16 @@
 // others, a game split at frame 0.
 //
 // Here every machine notes when it last heard from each player and when their progress last moved.
-// The game master puts a 10 second countdown on everyone's loading screen for a player who has loaded
-// and then gone quiet for 8 seconds (closed the game, lost the connection: once loaded a player reports
-// every second), or one whose progress hasn't moved for as long as the engine's own wait allows
-// (ConnTimeout, counting the countdown) - a player still loading, or whose game hasn't started, is
-// judged only by that, as a busy PC can be silent for half a minute while it loads. If they recover the
-// countdown goes; otherwise the master drops them, and everyone does. Nobody leaves the loading screen
-// while a countdown runs, so all start with the same players. The engine's own timeout stays as it was,
-// for a master that is itself the one missing.
+// One player decides for everyone, the same on every machine: the lowest house id not dropped. It puts
+// a 10 second countdown on everyone's loading screen for a player who has loaded and then gone quiet
+// for 8 seconds (closed the game, lost the connection: once loaded a player reports every second), or
+// one whose progress hasn't moved for as long as the engine's own wait allows (ConnTimeout, counting
+// the countdown) - a player still loading, or whose game hasn't started, is judged only by that, as a
+// busy PC can be silent for half a minute while it loads. If they recover the countdown goes;
+// otherwise the decider drops them, and everyone does. Nobody leaves the loading screen while a
+// countdown runs, and the decider holds it while it sends a drop again for a few seconds, so all start
+// with the same players. The engine's own timeout stays as it was, for a decider that is itself the
+// one missing.
 //
 // A dropped player's progress is set to complete, so the wait can end, and its connection goes when
 // the wait returns, as the engine drops players who didn't load (Destroy_Connection, the house dies
@@ -47,7 +49,6 @@
 #include "PacketBundling.h"
 #include "Spawner.h"
 
-#include <Ext/Session/Body.h>
 #include <Replay/ReplaySystem.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
@@ -77,18 +78,38 @@ namespace
 	// progress, which mustn't stop for as long as the engine's own wait allows.
 	constexpr DWORD GoneLoadedMs = 8000;
 	constexpr DWORD ResendMs = 1000;
-	constexpr DWORD DropResendMs = 300;
-	constexpr DWORD DropResendForMs = 3000;
+	// A drop or a recovery is sent again every RepeatMs for RepeatForMs, and the decider holds the
+	// loading screen meanwhile: a global packet isn't acknowledged, and one lost drop would let that
+	// player start the game with the player the others dropped.
+	constexpr DWORD RepeatMs = 300;
+	constexpr DWORD RepeatForMs = 3000;
+	// A countdown that ends with no word from the decider (it has gone too): the engine's wait decides.
+	constexpr DWORD NoWordMs = 5000;
+	constexpr DWORD RedrawMs = 250;
+	// The engine's load wait ends at 0.9995 of everyone's progress (the double at 0x7F0E70); a player is
+	// taken as loaded a little before.
+	constexpr double LoadedProgress = 0.999;
+	constexpr double HeldProgress = 0.998;
+	// The loading screen's background, centred on the screen: 800x600, or 640x480 on a 640 screen.
+	constexpr int BackgroundHeight = 600;
+	constexpr int BackgroundHeight640 = 480;
 	constexpr int MaxLines = 6;
 	constexpr int LineHeight = 16;
 
 	enum Kind : char { KindCountdown = 1, KindRecovered = 2, KindDropped = 3 };
 	enum Reason : char { WhyNone = 0, WhyStuck = 1, WhyGone = 2 };
 
+	// Wrap-safe: whether the tick count `now` has reached `when`.
+	bool Reached(DWORD now, DWORD when)
+	{
+		return static_cast<long>(now - when) >= 0;
+	}
+
 	struct Player
 	{
 		bool Known = false;
 		int House = -1;
+		const NodeNameType* Node = nullptr;
 		wchar_t Name[21] = {};
 		int Slot = -1;            // its peer slot (NetHack's address 1.0.0.0 + slot)
 		bool EverHeard = false;   // a progress report or any datagram has come from it
@@ -96,18 +117,27 @@ namespace
 		double Progress = -1;
 		DWORD Moved = 0;          // when its progress last moved
 
-		// The game master's countdown.
+		// The decider's countdown.
+		bool Counting = false;
 		DWORD Deadline = 0;
 		char Why = WhyNone;
 		DWORD LastSent = 0;
+		DWORD RepeatUntil = 0;    // a drop or a recovery is sent again until then
+		char Repeat = 0;          // which: KindDropped or KindRecovered
 
-		// The countdown on this screen (the master's, or what it sent).
+		// The countdown on this screen (the decider's own, or what it sent).
 		bool Shown = false;
 		DWORD ShownUntil = 0;
 		char ShownWhy = WhyNone;
 
 		bool IsDropped = false;
-		DWORD DropSentUntil = 0;
+	};
+
+	// A message that came before this machine reached the load wait, to be read when it does.
+	struct Early
+	{
+		const NodeNameType* From;
+		char Kind, Target, Seconds, Why;
 	};
 
 	Player g_players[MaxIndex];
@@ -117,11 +147,12 @@ namespace
 	bool g_removedMe = false;
 	DWORD g_lastRedraw = 0;
 	bool g_bannerShown = false;
+	std::vector<Early> g_early;
+	std::vector<std::string> g_rejected;
 
 	// What was under the lines on the loading screen, kept as plain pixels.
 	std::vector<unsigned char> g_saved;
 	int g_savedWidth = 0, g_savedHeight = 0, g_savedBpp = 0, g_savedTop = 0;
-	std::vector<std::string> g_rejected;
 
 	bool Applies()
 	{
@@ -139,13 +170,52 @@ namespace
 		return main > 0 ? PlayerLimit::LoadProgress(index) / main : 0.0;
 	}
 
+	bool Loaded(int index)
+	{
+		return ProgressOf(index) >= LoadedProgress;
+	}
+
 	DWORD StuckMs()
 	{
 		// As long as the engine's own wait gives a stuck player (ConnTimeout, in 60ths of a second),
 		// counting the countdown, and a little less so this comes first.
-		const int ticks = Spawner::Enabled ? Spawner::GetConfig()->ConnTimeout : 3600;
-		const long long total = static_cast<long long>(ticks) * 1000 / 60;
+		const long long total = static_cast<long long>(Spawner::GetConfig()->ConnTimeout) * 1000 / 60;
 		return static_cast<DWORD>(std::max<long long>(10000, total - CountdownMs - 2000));
+	}
+
+	int IndexOfHouse(int house)
+	{
+		for (int i = 0; i < g_count; ++i)
+		{
+			if (g_players[i].Known && g_players[i].House == house)
+				return i;
+		}
+		return -1;
+	}
+
+	// Who decides: the player with the lowest house id not dropped. Every machine has the same players
+	// and drops only on the decider's word, so all name the same one. If it is the one missing, nobody
+	// decides, and the engine's own wait drops whoever didn't load, as before: a stand-in chosen by
+	// whom each machine still hears could drop a decider that others still hear.
+	int Decider()
+	{
+		int lowest = -1;
+		for (int i = 0; i < g_count; ++i)
+		{
+			const auto& p = g_players[i];
+			if (p.Known && !p.IsDropped && p.House >= 0 && (lowest < 0 || p.House < lowest))
+				lowest = p.House;
+		}
+		return lowest;
+	}
+
+	// Anything that has come from it: its progress reports, and every datagram the spawner saw.
+	DWORD LastHeard(Player& p)
+	{
+		const DWORD datagram = PacketBundling::LastReceived(p.Slot);
+		if (datagram)
+			p.EverHeard = true;
+		return datagram && static_cast<long>(datagram - p.Heard) > 0 ? datagram : p.Heard;
 	}
 
 	void Begin()
@@ -163,6 +233,7 @@ namespace
 			if (const NodeNameType* node = NodeNameType::Array[i])
 			{
 				p.Known = true;
+				p.Node = node;
 				p.House = node->HouseIndex;
 				p.Slot = static_cast<int>(node->Address.sin_addr.s_addr) - 1;
 				wcsncpy_s(p.Name, node->Name, _TRUNCATE);
@@ -173,51 +244,8 @@ namespace
 			p.Progress = ProgressOf(i);
 		}
 
-		Debug::Log("[LoadWatch] %d players; game master house %d, this house %d; stuck after %u s, countdown %u s\n",
-			g_count, SessionClass::Instance.MasterPlayerID(), Me(), StuckMs() / 1000, CountdownMs / 1000);
-	}
-
-	int IndexOfHouse(int house)
-	{
-		for (int i = 0; i < g_count; ++i)
-		{
-			if (g_players[i].Known && g_players[i].House == house)
-				return i;
-		}
-		return -1;
-	}
-
-	bool Loaded(int index)
-	{
-		return ProgressOf(index) >= 0.999;
-	}
-
-	bool IsGone(int index, DWORD now)
-	{
-		auto& p = g_players[index];
-		if (!p.Known || p.IsDropped || p.House == Me())
-			return false;
-
-		// Anything that came from it: its progress reports, and every datagram the spawner saw.
-		const DWORD datagram = PacketBundling::LastReceived(p.Slot);
-		p.EverHeard |= datagram != 0;
-		DWORD heard = p.Heard;
-		if (datagram && static_cast<long>(datagram - heard) > 0)
-			heard = datagram;
-		const long silent = static_cast<long>(now - heard);
-
-		return Loaded(index) && silent > static_cast<long>(GoneLoadedMs);
-	}
-
-	// The game master decides. If it is the one missing, nobody does, and the engine's own wait
-	// drops whoever didn't load, as before: a stand-in chosen by who each machine still hears could
-	// drop a master that others still hear.
-	int Master()
-	{
-		const int master = SessionClass::Instance.MasterPlayerID();
-		if (master < 0 && Spawner::GetConfig()->Host)
-			return Me();
-		return master;
+		Debug::Log("[LoadWatch] %d players; deciding house %d, this house %d; stuck after %u s, countdown %u s\n",
+			g_count, Decider(), Me(), StuckMs() / 1000, CountdownMs / 1000);
 	}
 
 	void Send(char kind, int house, int seconds, char why)
@@ -261,7 +289,7 @@ namespace
 
 	void Leave()
 	{
-		Debug::Log("[LoadWatch] Leaving: the game master dropped this player for not loading.\n");
+		Debug::Log("[LoadWatch] Leaving: this player was dropped for not loading.\n");
 		MessageBoxW(nullptr,
 			StringTable::TryFetchString("GUI:LoadWatchRemoved",
 				L"You were removed from the game because your game didn't finish loading in time."),
@@ -270,7 +298,7 @@ namespace
 	}
 
 	// The loading screen draws again (ProgressScreenClass_LoadTextColor2 0x643AE0, thiscall, a double;
-	// one whose high half is -1 means "where the rows were last drawn").
+	// one whose two halves are both -1 means "where the rows were last drawn").
 	void Redraw()
 	{
 		union { double d; unsigned long long u; } where;
@@ -279,7 +307,7 @@ namespace
 		reinterpret_cast<Fn>(0x643AE0)(&ProgressScreenClass::Instance, where.d);
 	}
 
-	// The top rows of the surface into g_saved (back = false) or back from it.
+	// The rows [top, top + height) of the surface into g_saved (back = false) or back from it.
 	void CopyBand(Surface* pSurface, int top, int width, int height, bool back)
 	{
 		const int bpp = pSurface->GetBytesPerPixel();
@@ -322,6 +350,67 @@ namespace
 		}
 		return false;
 	}
+
+	bool AnyRepeating(DWORD now)
+	{
+		for (int i = 0; i < g_count; ++i)
+		{
+			if (g_players[i].Repeat && !Reached(now, g_players[i].RepeatUntil))
+				return true;
+		}
+		return false;
+	}
+
+	void Read(const NodeNameType* from, char kind, char target, char seconds, char why)
+	{
+		const DWORD now = GetTickCount();
+		int sender = -1;
+		for (int i = 0; i < g_count; ++i)
+		{
+			if (g_players[i].Node == from)
+				sender = g_players[i].House;
+		}
+
+		if (sender < 0 || sender == Me() || sender != Decider())
+		{
+			char text[96];
+			sprintf_s(text, "from house %d, the decider is %d", sender, Decider());
+			if (std::find(g_rejected.begin(), g_rejected.end(), text) == g_rejected.end())
+			{
+				g_rejected.push_back(text);
+				Debug::Log("[LoadWatch] ignored a message %s\n", text);
+			}
+			return;
+		}
+
+		const int index = IndexOfHouse(target);
+		if (index < 0)
+			return;
+
+		auto& p = g_players[index];
+		switch (kind)
+		{
+		case KindCountdown:
+			if (!p.IsDropped)
+			{
+				if (!p.Shown)
+					Debug::Log("[LoadWatch] House %d counts down on %ls (house %d)\n", sender, p.Name, p.House);
+				p.Shown = true;
+				p.ShownUntil = now + static_cast<DWORD>(seconds) * 1000;
+				p.ShownWhy = why;
+			}
+			break;
+
+		case KindRecovered:
+			p.Shown = false;
+			break;
+
+		case KindDropped:
+			p.ShownWhy = why;
+			Drop(index);
+			break;
+		}
+	}
 }
 
 void LoadWatch::Heard(int index)
@@ -338,10 +427,17 @@ void LoadWatch::Tick()
 	if (!Applies() || g_ended)
 		return;
 
-	Begin();
+	if (!g_active)
+	{
+		Begin();
+		for (const auto& early : g_early)
+			Read(early.From, early.Kind, early.Target, early.Seconds, early.Why);
+		g_early.clear();
+	}
+
 	const DWORD now = GetTickCount();
 	const int me = Me();
-	const bool acting = Master() == me && me >= 0;
+	const bool deciding = me >= 0 && Decider() == me;
 
 	for (int i = 0; i < g_count; ++i)
 	{
@@ -356,63 +452,68 @@ void LoadWatch::Tick()
 			p.Moved = now;
 		}
 
-		// A countdown sent and then nothing: the master has gone quiet; let the engine's own wait go on.
-		if (!acting && p.Shown && now > p.ShownUntil + 3000)
+		// A countdown, and then no word: the decider has gone quiet; the engine's own wait goes on.
+		if (!deciding && p.Shown && Reached(now, p.ShownUntil + NoWordMs))
 			p.Shown = false;
 
-		if (!acting)
+		if (!deciding)
 			continue;
 
-		const bool loaded = progress >= 0.999;
-		// Not loaded and no progress for the engine's time: "not responding" if nothing has ever come
-		// from it, else "stopped loading".
-		const bool gone = IsGone(i, now); // also notes whether anything has ever come from it
-		const bool stuck = !loaded && now - p.Moved > StuckMs();
+		// Loaded and silent: gone. Not loaded and no progress for the engine's time: "stopped loading",
+		// or "not responding" if nothing has ever come from it.
+		const bool loaded = progress >= LoadedProgress;
+		const DWORD heard = LastHeard(p);
+		const bool gone = loaded && Reached(now, heard + GoneLoadedMs);
+		const bool stuck = !loaded && Reached(now, p.Moved + StuckMs());
 		const char why = gone ? WhyGone : stuck ? (p.EverHeard ? WhyStuck : WhyGone) : WhyNone;
 
-		if (why != WhyNone && !p.Deadline)
+		if (why != WhyNone && !p.Counting)
 		{
+			p.Counting = true;
 			p.Deadline = now + CountdownMs;
 			p.Why = why;
-			const DWORD datagram = PacketBundling::LastReceived(p.Slot);
 			Debug::Log("[LoadWatch] %ls (house %d): %s; dropping in %u s unless it recovers "
-				"(progress %.3f, moved %u ms ago, report %u ms ago, datagram %s%u ms ago, slot %d, ever heard %d)\n",
+				"(progress %.3f, moved %u ms ago, heard %u ms ago, ever heard %d)\n",
 				p.Name, p.House, why == WhyGone ? "nothing heard" : "loading stopped", CountdownMs / 1000, progress,
-				now - p.Moved, now - p.Heard, datagram ? "" : "never ", datagram ? now - datagram : 0u, p.Slot, p.EverHeard ? 1 : 0);
+				now - p.Moved, now - heard, p.EverHeard ? 1 : 0);
 			Send(KindCountdown, p.House, CountdownMs / 1000, why);
 			p.LastSent = now;
 		}
-		else if (why == WhyNone && p.Deadline)
+		else if (why == WhyNone && p.Counting)
 		{
-			p.Deadline = 0;
+			p.Counting = false;
 			Debug::Log("[LoadWatch] %ls (house %d) recovered\n", p.Name, p.House);
 			Send(KindRecovered, p.House, 0, WhyNone);
+			p.LastSent = now;
+			p.Repeat = KindRecovered;
+			p.RepeatUntil = now + RepeatForMs;
 		}
-		else if (p.Deadline && now >= p.Deadline)
+		else if (p.Counting && Reached(now, p.Deadline))
 		{
 			Drop(i);
 			Send(KindDropped, p.House, 0, p.Why);
 			p.LastSent = now;
-			p.DropSentUntil = now + DropResendForMs;
+			p.Repeat = KindDropped;
+			p.RepeatUntil = now + RepeatForMs;
 		}
-		else if (p.Deadline && now - p.LastSent >= ResendMs)
+		else if (p.Counting && Reached(now, p.LastSent + ResendMs))
 		{
 			Send(KindCountdown, p.House, static_cast<int>((p.Deadline - now + 999) / 1000), p.Why);
 			p.LastSent = now;
 		}
 
-		p.Shown = p.Deadline != 0 && !p.IsDropped;
+		p.Shown = p.Counting && !p.IsDropped;
 		p.ShownUntil = p.Deadline;
 		p.ShownWhy = p.Why;
 	}
 
-	// A drop is sent a few times: nobody can start until they have it (or the engine's timeout).
+	// Drops and recoveries are sent again for a while (the decider holds the screen meanwhile).
 	for (int i = 0; i < g_count; ++i)
 	{
 		auto& p = g_players[i];
-		if (p.IsDropped && now < p.DropSentUntil && now - p.LastSent >= DropResendMs)
+		if (p.Repeat && !Reached(now, p.RepeatUntil) && Reached(now, p.LastSent + RepeatMs))
 		{
-			Send(KindDropped, p.House, 0, p.Why);
+			Send(p.Repeat, p.House, 0, p.Why);
 			p.LastSent = now;
 		}
 	}
@@ -420,8 +521,7 @@ void LoadWatch::Tick()
 	if (g_removedMe)
 		Leave();
 
-	const bool shown = AnyShown();
-	if ((shown || g_bannerShown) && now - g_lastRedraw >= 250)
+	if ((AnyShown() || g_bannerShown) && Reached(now, g_lastRedraw + RedrawMs))
 	{
 		g_lastRedraw = now;
 		Redraw();
@@ -454,7 +554,6 @@ void LoadWatch::End()
 		{
 			Debug::Log("[LoadWatch] Player %ls failed to make it into the game. Dropping %ls\n", p.Name, p.Name);
 			SessionClass::Destroy_Connection(p.House, 1);
-			SessionExt::Update_Master_After_Player_Removal();
 		}
 	}
 
@@ -464,7 +563,7 @@ void LoadWatch::End()
 
 bool LoadWatch::Holding()
 {
-	return g_active && AnyShown();
+	return g_active && (AnyShown() || AnyRepeating(GetTickCount()));
 }
 
 void LoadWatch::Draw(Surface* pSurface)
@@ -475,11 +574,10 @@ void LoadWatch::Draw(Surface* pSurface)
 	const DWORD now = GetTickCount();
 	const int width = pSurface->GetWidth();
 
-	// What was under the lines, kept once and put back before each drawing.
-	// Just above the loading screen's background (800x600, or 640x480, centred), or over its top
-	// when the screen is no bigger than it.
+	// What was under the lines, kept once and put back before each drawing: just above the loading
+	// screen's background, or over its top when the screen is no bigger than it.
 	const int height = pSurface->GetHeight();
-	const int background = width <= 640 ? 480 : 600;
+	const int background = width <= 640 ? BackgroundHeight640 : BackgroundHeight;
 	const int panelTop = std::max(0, (height - background) / 2);
 	const int bandHeight = std::min(8 + MaxLines * LineHeight, height);
 	const int bandTop = panelTop >= bandHeight + 4 ? panelTop - bandHeight - 4 : 0;
@@ -508,7 +606,7 @@ void LoadWatch::Draw(Surface* pSurface)
 		}
 
 		const auto& p = g_players[shown[line]];
-		const int seconds = static_cast<int>(p.ShownUntil > now ? (p.ShownUntil - now + 999) / 1000 : 0);
+		const int seconds = Reached(now, p.ShownUntil) ? 0 : static_cast<int>((p.ShownUntil - now + 999) / 1000);
 		const wchar_t* format = p.ShownWhy == WhyGone
 			? StringTable::TryFetchString("GUI:LoadWatchNotResponding", L"%ls is not responding - removing in %d s")
 			: StringTable::TryFetchString("GUI:LoadWatchStuck", L"%ls has stopped loading - removing in %d s");
@@ -547,61 +645,30 @@ bool LoadWatch::HandleGlobalPacket(const ExtGlobalPacketType* packet, const IPXA
 	if (!Applies() || g_ended || !address)
 		return true;
 
-	Begin();
-	const DWORD now = GetTickCount();
 	// The sender by its address in the player list (the game's connections come later).
-	int from = -1;
+	const NodeNameType* from = nullptr;
 	for (int n = 0; n < NodeNameType::Array.Count; ++n)
 	{
-		NodeNameType* node = NodeNameType::Array[n];
-		if (node && *reinterpret_cast<IPXAddressClass*>(&node->Address) == *address)
+		const NodeNameType* node = NodeNameType::Array[n];
+		if (node && *reinterpret_cast<const IPXAddressClass*>(&node->Address) == *address)
 		{
-			from = node->HouseIndex;
+			from = node;
 			break;
 		}
 	}
-	// The master's word; while this machine doesn't know who that is yet (its announcement comes as the
-	// game starts), any player's.
-	if (from < 0 || from != packet->LoadWatch.FromID || (Master() >= 0 && from != Master()))
+	if (!from)
+		return true;
+
+	const auto& watch = packet->LoadWatch;
+	if (!g_active)
 	{
-		char why[96];
-		sprintf_s(why, "from house %d (says %d), the game master is %d", from, packet->LoadWatch.FromID, Master());
-		if (std::find(g_rejected.begin(), g_rejected.end(), why) == g_rejected.end())
-		{
-			g_rejected.push_back(why);
-			Debug::Log("[LoadWatch] ignored a message %s\n", why);
-		}
+		// This machine is still loading: read it once it waits, with the houses all assigned.
+		if (g_early.size() < 256)
+			g_early.push_back({ from, watch.Kind, watch.TargetID, watch.Seconds, watch.Reason });
 		return true;
 	}
 
-	const int index = IndexOfHouse(packet->LoadWatch.TargetID);
-	if (index < 0)
-		return true;
-
-	auto& p = g_players[index];
-	switch (packet->LoadWatch.Kind)
-	{
-	case KindCountdown:
-		if (!p.IsDropped)
-		{
-			if (!p.Shown)
-				Debug::Log("[LoadWatch] The game master counts down on %ls (house %d)\n", p.Name, p.House);
-			p.Shown = true;
-			p.ShownUntil = now + static_cast<DWORD>(packet->LoadWatch.Seconds) * 1000;
-			p.ShownWhy = packet->LoadWatch.Reason;
-		}
-		break;
-
-	case KindRecovered:
-		p.Shown = false;
-		break;
-
-	case KindDropped:
-		p.ShownWhy = packet->LoadWatch.Reason;
-		Drop(index);
-		break;
-	}
-
+	Read(from, watch.Kind, watch.TargetID, watch.Seconds, watch.Reason);
 	return true;
 }
 

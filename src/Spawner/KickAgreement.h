@@ -48,8 +48,9 @@ namespace KickAgreement
 	// Whether the next frame waits: this player has said how far it got for a removal not yet settled.
 	bool Hold_Frames();
 
-	// Whether a player who can't be heard is removed by agreement here (three players or more).
-	bool Applies();
+	// Whether the first wait of a game removes a player who can't be heard by agreement (three
+	// players or more, and this one hears someone) instead of ending the game.
+	bool Applies_At_First_Wait();
 
 	// At the start of Execute_DoList: keep a copy of the orders executed this frame, and drop the
 	// orders of removed players after their cutoff.
