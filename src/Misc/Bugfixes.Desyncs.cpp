@@ -28,6 +28,7 @@
 #include <Utilities/Macro.h>
 #include <Utilities/Debug.h>
 #include <CellClass.h>
+#include <EventClass.h>
 #include <FootClass.h>
 #include <MapClass.h>
 #include <TechnoClass.h>
@@ -449,3 +450,38 @@ DEFINE_PATCH(0x647849,
 	0xB8, 0x00, 0x01, 0x00, 0x00, // mov  eax, 100h
 	0x90                          // nop
 );
+
+// ============================================================
+// MegaMission compression drops Follow and PlanningState
+// ============================================================
+// Add_Compressed_Events (0x64B660) sends a MEGAMISSION that matches the previous one as just its
+// Whom, and receivers (0x64BDD0) copy the rest from the first event of the run. The match compares
+// Mission, Target and Destination only (0x64B73F-0x64B798): the check comes from Tiberian Sun,
+// whose MegaMission had no other fields, and RA2 added Follow and PlanningState for planning mode
+// without extending it. The sender executes its own full event, so a planned order sent right after
+// an ordinary one to the same place reaches everyone else as an ordinary order (or the other way
+// round). The planned route then differs between players, and they desync when the unit follows
+// it. Start a new run when Follow or PlanningState differ as well.
+// Only the sending side changes, and receivers already decode a new run, so this works with
+// players on older builds and doesn't change replays.
+DEFINE_HOOK(0x64B79E, Add_Compressed_Events_CompareMegaMissionFollow, 0x5)
+{
+	enum { NewRun = 0x64B856 };
+
+	// ESI points at the current event's Destination (0x64B781); the previous event is a full
+	// copy on the stack.
+	GET(const char*, pDestination, ESI);
+	LEA_STACK(const EventClass*, pPrevious, 0x34);
+
+	const auto& current = reinterpret_cast<const EventClass*>(
+		pDestination - offsetof(EventClass, MegaMission.Destination))->MegaMission;
+	const auto& previous = pPrevious->MegaMission;
+
+	if (memcmp(&current.Follow, &previous.Follow, sizeof(TargetClass)) != 0
+		|| current.PlanningState != previous.PlanningState)
+	{
+		return NewRun;
+	}
+
+	return 0;
+}
