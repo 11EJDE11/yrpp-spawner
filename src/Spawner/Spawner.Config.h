@@ -202,6 +202,7 @@ public:
 	bool V5HostClocked;
 	bool V5Auto;          // start in the lockstep; the game master switches to host-clocked when it's better
 	bool LowLagForced;    // low lag turned on for a game of more than 8 human players
+	int HumanPlayers;     // spawn.ini's human players, spectators included
 	wchar_t V5Host[20];   // the host's player name
 	bool V5EqualDelay;       // every player's orders are held towards the farthest player's round trip
 	int  V5EqualDelayPercent; // how far: 100 = all as long as the farthest, 50 = halfway from their own
@@ -345,6 +346,7 @@ public:
 		, V5HostClocked { false }
 		, V5Auto { false }
 		, LowLagForced { false }
+		, HumanPlayers { 0 }
 		, V5Host { L"" }
 		, V5EqualDelay { true }
 		, V5EqualDelayPercent { 50 }

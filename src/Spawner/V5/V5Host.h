@@ -66,6 +66,8 @@ namespace V5Host
 		int StartBarrierSeconds = 120; // how long to wait for everyone's HELLO before starting without them
 		// Called on the sequencer's thread before each pass: takes waiting datagrams for it (Deliver).
 		void (*PollInput)() = nullptr;
+		// A game of more than 8 human players: one slow computer doesn't take the speed below 45 fps.
+		bool BigGame = false;
 	};
 
 	bool Start(const Config& config, SendFn send);

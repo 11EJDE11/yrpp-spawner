@@ -556,7 +556,7 @@ DEFINE_HOOK(0x5C9997, MultiplayerScore_AddExtraKills, 0x6)
 }
 
 // TechnoClass::Captured credits the new owner (ebp) with a kill of the captured object's old owner (eax,
-// from TechnoClass::Owner): "lea eax, [ebp + eax*4 + KilledBuildingsOfHouses]" (0x701622) or the units one
+// from the object's GetOwningHouseIndex, vtable +0x38): "lea eax, [ebp + eax*4 + KilledBuildingsOfHouses]" (0x701622) or the units one
 // (0x701646), then "inc dword ptr [eax]" at 0x70164D. Victims 20-31 are counted in the side table, as above.
 DEFINE_HOOK(0x701622, TechnoClass_Captured_KillBuildings, 0x7)
 {
@@ -616,8 +616,9 @@ DEFINE_HOOK(0x658586, RadarClass_DiplomacyRow_AllKills, 0x8)
 // CellClass::SensorsOfHouses and DisguiseSensorsOfHouses hold 24 houses. Sensor counts of houses 24-31
 // went into the disguise counters of houses 0-7, and disguise counts into the cell's object pointers.
 // Every engine read and write is one of the six small functions hooked here, so houses 24-31 are kept in
-// a table by cell instead. (Two Phobos AI checks and an Ares drawing check read the cell directly and
-// so see no sensors for those houses: always the same on every client, so no desync.)
+// a table by cell instead. Four reads in Phobos and one in Ares look at the cell's array directly; they
+// are patched at load to read through the table too (PatchInlineSensorReads), and the table is kept in
+// save games (WriteSaveExtras).
 namespace
 {
 	constexpr int InCell = 24;
@@ -671,7 +672,7 @@ namespace
 		{
 			if (delta > 0)
 				++*pCount;
-			else if (*pCount > 0) // a save game doesn't keep this table: never below 0
+			else if (*pCount > 0) // never below 0, should a count ever be lost
 				--*pCount;
 		}
 
@@ -720,7 +721,9 @@ namespace
 		return pCount ? *pCount : 0;
 	}
 
-	// The cell in eax, the house in ecx. Every register is kept; the flags are those of the compare.
+	// The cell in eax, the house in ecx. Every register is kept (the XMM ones too: the patched code
+	// was a plain compare, around which the compiler may keep values in them); the flags are those
+	// of the compare.
 	__declspec(naked) void SensorCompare_CellEax_HouseEcx()
 	{
 		__asm
@@ -728,10 +731,28 @@ namespace
 			push eax
 			push ecx
 			push edx
+			sub esp, 80h
+			movdqu [esp], xmm0
+			movdqu [esp + 10h], xmm1
+			movdqu [esp + 20h], xmm2
+			movdqu [esp + 30h], xmm3
+			movdqu [esp + 40h], xmm4
+			movdqu [esp + 50h], xmm5
+			movdqu [esp + 60h], xmm6
+			movdqu [esp + 70h], xmm7
 			push ecx
 			push eax
 			call SensorCountOf
 			mov SensorScratch, ax
+			movdqu xmm0, [esp]
+			movdqu xmm1, [esp + 10h]
+			movdqu xmm2, [esp + 20h]
+			movdqu xmm3, [esp + 30h]
+			movdqu xmm4, [esp + 40h]
+			movdqu xmm5, [esp + 50h]
+			movdqu xmm6, [esp + 60h]
+			movdqu xmm7, [esp + 70h]
+			add esp, 80h
 			pop edx
 			pop ecx
 			pop eax
@@ -748,10 +769,28 @@ namespace
 			push eax
 			push ecx
 			push edx
+			sub esp, 80h
+			movdqu [esp], xmm0
+			movdqu [esp + 10h], xmm1
+			movdqu [esp + 20h], xmm2
+			movdqu [esp + 30h], xmm3
+			movdqu [esp + 40h], xmm4
+			movdqu [esp + 50h], xmm5
+			movdqu [esp + 60h], xmm6
+			movdqu [esp + 70h], xmm7
 			push eax
 			push ecx
 			call SensorCountOf
 			mov SensorScratch, ax
+			movdqu xmm0, [esp]
+			movdqu xmm1, [esp + 10h]
+			movdqu xmm2, [esp + 20h]
+			movdqu xmm3, [esp + 30h]
+			movdqu xmm4, [esp + 40h]
+			movdqu xmm5, [esp + 50h]
+			movdqu xmm6, [esp + 60h]
+			movdqu xmm7, [esp + 70h]
+			add esp, 80h
 			pop edx
 			pop ecx
 			pop eax
@@ -949,35 +988,6 @@ void PlayerLimit::ApplyLoadedExtras()
 
 	Debug::Log("[PlayerLimit] loaded the side tables (%u cells with sensors of houses 24+)\n", (unsigned)Loaded.Cells.size());
 	Loaded.Cells.clear();
-}
-
-#pragma endregion
-
-#pragma region Session.MPlayerMax
-
-// Init_Game (0x52CA7C) sets Session.MPlayerMax from rules' [Maximums] Players (8). It sizes the game mode's
-// list of team objects (0x5D6690) and is passed to Execute_DoList, which ignores it; in a game of more
-// players it is raised to their number so nothing that reads it sees fewer players than are playing.
-DEFINE_HOOK(0x52CA7C, Init_Game_MPlayerMax, 0x6)
-{
-	GET(int, rulesMax, EDX);
-
-	if (const auto pConfig = Spawner::Enabled ? Spawner::GetConfig() : nullptr)
-	{
-		int players = 0;
-		for (const auto& player : pConfig->Players)
-		{
-			if (player.IsHuman || player.Country >= 0)
-				++players;
-		}
-		if (players > rulesMax)
-		{
-			Debug::Log("[PlayerLimit] Session.MPlayerMax %d -> %d\n", rulesMax, players);
-			R->EDX(players);
-		}
-	}
-
-	return 0;
 }
 
 #pragma endregion

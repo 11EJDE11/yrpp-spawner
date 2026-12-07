@@ -25,8 +25,8 @@ class Surface;
 
 // The loading screen's watch on the other players: a player whose loading stops moving, or who goes
 // quiet (closed the game, lost the connection), gets a countdown on everyone's loading screen, and
-// when it runs out the game goes on without them. The game master decides for everyone, so all start
-// with the same players.
+// when it runs out the game goes on without them. One player decides for everyone, so all start with
+// the same players.
 namespace LoadWatch
 {
 	// A progress report from the player at this index of the loading screen (its place in Players).

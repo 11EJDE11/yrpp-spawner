@@ -157,6 +157,7 @@ namespace
 		V5Host::Config host;
 		host.GameId = GameId();
 		host.ExpectedPlayers = V5HostClocked::Players;
+		host.BigGame = Spawner::GetConfig()->HumanPlayers > 8;
 		host.HostDelayMs = V5HostClocked::HostDelayMs;
 		host.EqualDelay = V5HostClocked::EqualDelay;
 		host.EqualDelayPercent = V5HostClocked::EqualDelayPercent;

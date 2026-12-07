@@ -1456,9 +1456,11 @@ static __declspec(naked) void Network_64B410_GiveUp()
 	}
 }
 
-bool KickAgreement::Applies()
+bool KickAgreement::Applies_At_First_Wait()
 {
-	return Applicable();
+	// A player who hears nobody at all is the one cut off: it ends the game as before, rather than
+	// remove everyone and play on alone.
+	return Applicable() && Heard_Anyone();
 }
 
 // Wait_For_Players' first wait, at the start of the game: when it times out on a player (one whose
@@ -1471,7 +1473,7 @@ DEFINE_HOOK(0x649237, WaitForPlayers_FirstWaitTimeout_RemoveByAgreement, 0x6)
 	enum { LaterWaitsPath = 0x649243 };
 
 	GET_STACK(int, first_time, 0x18);
-	if (first_time && Spawner::Enabled && KickAgreement::Applies())
+	if (first_time && Spawner::Enabled && KickAgreement::Applies_At_First_Wait())
 	{
 		Debug::Log("[KickAgreement] The first wait timed out at frame %d: removing by agreement, not ending the game.\n",
 			Unsorted::CurrentFrame);
