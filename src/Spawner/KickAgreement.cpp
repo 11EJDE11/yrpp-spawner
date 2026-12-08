@@ -1431,7 +1431,8 @@ void KickAgreement::Before_Execute_DoList()
 	{
 		const EventClass& event = list[i];
 		const int house = event.HouseIndex;
-		if (Valid_House(house) && !event.IsExecuted && static_cast<int>(event.Frame) == frame
+		// Only bit 0 means executed, as in the engine: this player's own orders can carry stray bits.
+		if (Valid_House(house) && (*reinterpret_cast<const unsigned char*>(&event.IsExecuted) & 1) == 0 && static_cast<int>(event.Frame) == frame
 			&& event.Type != EventType::FrameInfo)
 		{
 			History[house].push_back(event);

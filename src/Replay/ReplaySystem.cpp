@@ -409,7 +409,8 @@ namespace ReplaySystem
 		// frame, but one queued for a later frame is still waiting when control passes.
 		bool IsUnrunViewerOrder(const EventClass& event)
 		{
-			return !event.IsExecuted
+			// Only bit 0 means executed, as in the engine: the viewer's own orders can carry stray bits.
+			return (*reinterpret_cast<const unsigned char*>(&event.IsExecuted) & 1) == 0
 				&& IsReplayableGameplayEvent(event)
 				&& !IsLocalPlaybackControlEvent(event);
 		}
