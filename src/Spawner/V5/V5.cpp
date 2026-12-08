@@ -1677,12 +1677,16 @@ void V5::QueueAI()
 	}
 	ReplaySystem::ExternalQueue_AfterExecute();
 
-	// Drop executed and stale entries from the head, as Queue_AI_Multiplayer does.
+	// Drop executed and stale entries from the head, as Queue_AI_Multiplayer does. Only bit 0 of
+	// IsExecuted means executed, as in the engine (Execute_DoList tests it at 0x64C56B): an order this
+	// player made in the lockstep can carry stray bits there, and so can the waypoint orders copied from
+	// it, which then looked executed and were dropped here before their frame.
 	auto& doList = DoListRaw();
 	while (doList.Count > 0)
 	{
 		auto* head = DoListEntry(doList.Head);
-		if (!head->IsExecuted && frame <= (int)head->Frame)
+		const bool executed = (*reinterpret_cast<const unsigned char*>(&head->IsExecuted) & 1) != 0;
+		if (!executed && frame <= (int)head->Frame)
 			break;
 		doList.Head = (doList.Head + 1) & DoListMask;
 		--doList.Count;
