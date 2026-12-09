@@ -39,6 +39,7 @@
 #include <Utilities/Macro.h>
 
 #include <SessionClass.h>
+#include <StringTable.h>
 #include <Unsorted.h>
 
 #include <algorithm>
@@ -119,10 +120,14 @@ namespace
 	{
 		const int first = 1 + Page * OthersPerPage;
 		const int last = std::min(PlayerCount() - 1, first + OthersPerPage - 1);
+		wchar_t pages[96];
 		if (first == last)
-			swprintf_s(text, size, L"%s      Player %d of %d, scroll for more", TimeText, first + 1, PlayerCount());
+			swprintf_s(pages, StringTable::TryFetchString("GUI:PlayerPageOne", L"Player %d of %d, scroll for more"),
+				first + 1, PlayerCount());
 		else
-			swprintf_s(text, size, L"%s      Players %d-%d of %d, scroll for more", TimeText, first + 1, last + 1, PlayerCount());
+			swprintf_s(pages, StringTable::TryFetchString("GUI:PlayerPageRange", L"Players %d-%d of %d, scroll for more"),
+				first + 1, last + 1, PlayerCount());
+		swprintf_s(text, size, L"%s      %s", TimeText, pages);
 	}
 
 	void ShowTime(HWND hDlg)

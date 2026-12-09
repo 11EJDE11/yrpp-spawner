@@ -29,6 +29,7 @@
 #include <GameModeOptionsClass.h>
 #include <HouseClass.h>
 #include <MapClass.h>
+#include <StringTable.h>
 #include <Unsorted.h>
 
 #include <algorithm>
@@ -141,8 +142,10 @@ namespace
 		const int pages = PageCount(others);
 		const int first = Page * (Rows - 1) + 1;
 		const int last = std::min((int)others.size(), first + Rows - 2);
-		swprintf_s(text, L"%s   [players %d-%d of %d, scroll for more]",
-			GameModeOptionsClass::Instance.MapDescription, first + 1, last + 1, (int)others.size() + 1);
+		wchar_t players[96];
+		swprintf_s(players, StringTable::TryFetchString("GUI:PlayerPageRange", L"Players %d-%d of %d, scroll for more"),
+			first + 1, last + 1, (int)others.size() + 1);
+		swprintf_s(text, L"%s   [%s]", GameModeOptionsClass::Instance.MapDescription, players);
 		if (pages > 1)
 		{
 			if (HWND hItem = GetDlgItem(hDlg, 1819))

@@ -198,7 +198,10 @@ namespace
 
 		wchar_t text[160];
 		const int total = (int)Sorted.size();
-		swprintf_s(text, L"%s      Players %d-%d of %d, scroll for more", game, First + 1, std::min(First + Rows, total), total);
+		wchar_t pages[96];
+		swprintf_s(pages, StringTable::TryFetchString("GUI:PlayerPageRange", L"Players %d-%d of %d, scroll for more"),
+			First + 1, std::min(First + Rows, total), total);
+		swprintf_s(text, L"%s      %s", game, pages);
 		SetText(hDlg, HeaderID, text);
 	}
 
