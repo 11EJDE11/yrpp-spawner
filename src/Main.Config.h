@@ -31,6 +31,10 @@ public:
 	bool SkipScoreScreen;
 	bool SinglePlayerZoom;
 	bool SpeedControl;
+	// The game sent as JSON to streamers' overlays over a WebSocket on 127.0.0.1; the client's
+	// "Enable streamer tools" option. See Streamer/StreamerFeed.cpp.
+	bool StreamerTools;
+	int StreamerToolsPort;
 
 	// Video
 	bool NoWindowFrame;
@@ -60,6 +64,8 @@ public:
 		, SkipScoreScreen { false }
 		, SinglePlayerZoom { false }
 		, SpeedControl { false }
+		, StreamerTools { false }
+		, StreamerToolsPort { 7531 }
 
 		// Video
 		, DDrawTargetFPS { -1 }

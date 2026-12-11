@@ -20,6 +20,7 @@
 #include "Commands.h"
 #include "ReplayCommands.h"
 #include "ShroudViewCommands.h"
+#include "InterfaceCommands.h"
 
 #include <Utilities/Macro.h>
 
@@ -27,5 +28,6 @@ DEFINE_HOOK(0x533066, Init_Commands_RegisterCommands, 0x6)
 {
 	Commands::RegisterReplayCommands();
 	Commands::RegisterShroudViewCommands();
+	Commands::RegisterInterfaceCommands();
 	return 0;
 }

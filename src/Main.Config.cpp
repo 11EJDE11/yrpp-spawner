@@ -44,6 +44,8 @@ void MainConfig::LoadFromINIFile()
 		this->SkipScoreScreen      = pINI->ReadBool(pOptionsSection, "SkipScoreScreen", this->SkipScoreScreen);
 		this->SinglePlayerZoom     = pINI->ReadBool(pOptionsSection, "SinglePlayerZoom", this->SinglePlayerZoom);
 		this->SpeedControl         = pINI->ReadBool(pOptionsSection, "SpeedControl", this->SpeedControl);
+		this->StreamerTools        = pINI->ReadBool(pOptionsSection, "StreamerTools", this->StreamerTools);
+		this->StreamerToolsPort    = pINI->ReadInteger(pOptionsSection, "StreamerToolsPort", this->StreamerToolsPort);
 
 		// Keep the legacy [Options] MPDEBUG setting for compatibility; [Debug] MPDebug takes precedence.
 		this->MPDebug              = pINI->ReadBool(pOptionsSection, "MPDEBUG", this->MPDebug);

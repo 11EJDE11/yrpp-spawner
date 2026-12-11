@@ -26,6 +26,7 @@
     <ClCompile Include="$(ThisDir)\src\Commands\Commands.cpp" />
     <ClCompile Include="$(ThisDir)\src\Commands\ReplayCommands.cpp" />
     <ClCompile Include="$(ThisDir)\src\Commands\ShroudViewCommands.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Commands\InterfaceCommands.cpp" />
     <!-- Ext -->
     <ClCompile Include="$(ThisDir)\src\Ext\Event\Body.cpp" />
     <ClCompile Include="$(ThisDir)\src\Ext\INIClass\Body.cpp" />
@@ -59,12 +60,18 @@
     <ClCompile Include="$(ThisDir)\src\Misc\MPDebug.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\NoCD.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Observers.Model.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Observers.Cameo.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Observers.Production.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.SelectionInfo.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.Visibility.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Observers.Zoom.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\ShroudTracker.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\ShroudView.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\GameView.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\HideInterface.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Streamer\StreamerFeed.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Streamer\StreamerServer.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\QuickExit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Radar.CameraDrag.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\SavedGamesInSubdir.cpp" />
@@ -169,6 +176,7 @@
     <ClInclude Include="$(ThisDir)\src\Commands\Commands.h" />
     <ClInclude Include="$(ThisDir)\src\Commands\ReplayCommands.h" />
     <ClInclude Include="$(ThisDir)\src\Commands\ShroudViewCommands.h" />
+    <ClInclude Include="$(ThisDir)\src\Commands\InterfaceCommands.h" />
     <!-- Ext -->
     <ClInclude Include="$(ThisDir)\src\Ext\Event\Body.h" />
     <ClInclude Include="$(ThisDir)\src\Ext\INIClass\Body.h" />
@@ -183,6 +191,12 @@
     <ClInclude Include="$(ThisDir)\src\Misc\Observers.Zoom.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\ShroudTracker.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\ShroudView.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\Observers.Production.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\Observers.Model.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\Observers.Cameo.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\HideInterface.h" />
+    <ClInclude Include="$(ThisDir)\src\Streamer\Json.h" />
+    <ClInclude Include="$(ThisDir)\src\Streamer\StreamerServer.h" />
     <!-- Perf -->
     <ClInclude Include="$(ThisDir)\src\Perf\Perf.h" />
     <!-- Replay -->
