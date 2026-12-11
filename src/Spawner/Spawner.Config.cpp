@@ -132,6 +132,47 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		}
 	}
 
+	{ // V5 Options
+		// The lobby's "low lag" option (a package checkbox, SpawnIniOption=LowLagMode): host-clocked,
+		// starting in the lockstep and switching only when it would clearly be better. [V5] overrides.
+		if (pINI->ReadBool("Settings", "LowLagMode", false))
+		{
+			V5Enabled = true;
+			V5HostClocked = true;
+			V5Auto = true;
+			V5SmoothSwitch = true; // the switch's hitch 216-408 ms -> 32-131 (five.json); every beta test ran with it
+		}
+
+		const char* pV5Section = "V5";
+		if (pINI->GetSection(pV5Section))
+		{
+			V5Enabled      = pINI->ReadBool(pV5Section, "Enabled", V5Enabled);
+			pINI->ReadString(pV5Section, "ServerIp", V5ServerIp, V5ServerIp, sizeof(V5ServerIp));
+			V5ServerPort   = pINI->ReadInteger(pV5Section, "ServerPort", V5ServerPort);
+			V5GameId       = (unsigned int)pINI->ReadInteger(pV5Section, "GameId", (int)V5GameId);
+			V5Slot         = pINI->ReadInteger(pV5Section, "Slot", V5Slot);
+			pINI->ReadString(pV5Section, "Token", V5Token, V5Token, sizeof(V5Token));
+			V5BufferFrames = pINI->ReadInteger(pV5Section, "BufferFrames", V5BufferFrames);
+
+			V5HostClocked  = pINI->ReadBool(pV5Section, "HostClocked", V5HostClocked);
+			V5Auto         = pINI->ReadBool(pV5Section, "Auto", V5Auto);
+			V5HostDelayMs  = pINI->ReadInteger(pV5Section, "HostDelayMs", V5HostDelayMs);
+			V5TakeoverSilenceMs     = pINI->ReadInteger(pV5Section, "TakeoverSilenceMs", V5TakeoverSilenceMs);
+			V5TakeoverSoloSilenceMs = pINI->ReadInteger(pV5Section, "TakeoverSoloSilenceMs", V5TakeoverSoloSilenceMs);
+			V5EqualDelay   = pINI->ReadBool(pV5Section, "EqualDelay", V5EqualDelay);
+			V5EqualDelayPercent = pINI->ReadInteger(pV5Section, "EqualDelayPercent", V5EqualDelayPercent);
+			V5SmoothSwitch = pINI->ReadBool(pV5Section, "SmoothSwitch", V5SmoothSwitch);
+			V5TrimBacklog = pINI->ReadBool(pV5Section, "TrimBacklog", V5TrimBacklog);
+			V5AutoGainPercent = pINI->ReadInteger(pV5Section, "AutoGainPercent", V5AutoGainPercent);
+			V5PauseWhenUnheard = pINI->ReadBool(pV5Section, "PauseWhenUnheard", V5PauseWhenUnheard);
+			V5MoveHost     = pINI->ReadBool(pV5Section, "MoveHost", V5MoveHost);
+			V5SequencerReads = pINI->ReadBool(pV5Section, "SequencerReads", V5SequencerReads);
+			V5StartFrame   = pINI->ReadInteger(pV5Section, "StartFrame", V5StartFrame);
+			if (INIClassExt::ReadString_WithoutAresHook(pINI, pV5Section, "Host", "", Main::readBuffer, sizeof(Main::readBuffer)) > 0)
+				MultiByteToWideChar(CP_UTF8, 0, Main::readBuffer, -1, V5Host, std::size(V5Host));
+		}
+	}
+
 	// Players Options
 	for (char i = 0; i < (char)std::size(Players); ++i)
 	{

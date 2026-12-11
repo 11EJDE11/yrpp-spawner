@@ -50,6 +50,18 @@ enum DesyncActionType
 	DESYNC_ACTION_SKIP_FRAME,   // Execute nothing this frame; a save is loaded before the next.
 };
 
+// What a host-clocked (V5) game does after a desync its sequencer reported.
+enum DesyncV5ActionType
+{
+	DESYNC_V5_NONE,             // Nothing (the panel is already open).
+	DESYNC_V5_CONTINUE,         // Play on: the houses outside the group going on leave through the event stream.
+	DESYNC_V5_REMOVED,          // This player is outside the majority: it leaves, as in the lockstep.
+	DESYNC_V5_SPLIT,            // An even split, and this player's side is not the one going on in the stream:
+	                            // it plays on alone, as each side of an even split does in the lockstep.
+	DESYNC_V5_QUIT,             // The local player wants to exit the game.
+	DESYNC_V5_LOAD,             // Everyone goes back to a save; it is loaded before the next frame.
+};
+
 /**
  *  Manages the modal "Synchronization Error" dialog that is shown when a
  *  multiplayer game goes out of sync. The game master gets a dialog with
@@ -97,6 +109,23 @@ public:
 	 */
 	DesyncActionType Check_And_Handle_Desync();
 
+	/**
+	 *  The same for a host-clocked game, whose sequencer compares the players' CRCs and stops its
+	 *  clock when they disagree: each house's CRC for the frame, and the houses whose game goes on
+	 *  in the event stream (bit mask). Called from V5's control handling; V5 has written the sync
+	 *  dump. The panel and its decision are the lockstep's; what is done with it is V5's.
+	 */
+	DesyncV5ActionType Handle_V5_Desync(int frame, const int* houses, const unsigned int* crcs, int count,
+		unsigned int survivors);
+
+	// Leaving after a desync: sign off, and tell the player why.
+	void Send_Sign_Off();
+	void Leave_Removed();
+	void Leave_Reload_Failed();
+
+	// The others are going back to a save this player can't load.
+	bool Is_Quit_Pending() const { return QuitPending; }
+
 	// Multiplayer saves: those made during the game, and the one it was started from.
 	void Note_Save_Made(int frame, bool saved);
 	void Note_Save_Loaded(const char* path, int frame);
@@ -119,8 +148,21 @@ private:
 	void Update_Chat_Placeholder();
 	void Send_Heartbeat();
 	void Send_Continue();
-	void Send_Sign_Off();
 	void Check_Heartbeat_Timeouts();
+
+	/**
+	 *  The part of a desync both kinds of game share: from each house's report (whether it has one,
+	 *  whether it agrees with this player's, and which CRC of which frame it is), the largest group
+	 *  that agrees and whether this player is outside it; who the dialog shows as out of sync, and
+	 *  whom this player waits for. mark_engine also marks the houses this player disagrees with for
+	 *  the engine, whose frames then skip them: the lockstep only, as in a V5 game that would happen
+	 *  on a different frame on each machine. Returns whether this player is outside the majority.
+	 */
+	bool Assess_Desync(const bool has_crc[], const bool agrees[], const int crc_frame[], const unsigned int house_crc[],
+		bool mark_engine);
+
+	// With a save to go back to, everyone waits in the dialog for the game master's choice.
+	DesyncDialogOutcomeType Offer_Choice() { return Has_Save_To_Offer() ? Run() : DESYNC_OUTCOME_CONTINUE; }
 	bool Has_Save_To_Offer() const;
 	int Preferred_Save_Index() const;
 	void Fill_Save_List();
@@ -136,6 +178,7 @@ private:
 	bool Everyone_Ready() const;
 
 	static BOOL CALLBACK Dialog_Proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+
 
 private:
 	/**
@@ -243,6 +286,11 @@ private:
 	// Players the dialog shows as out of sync: those outside the largest group that agrees,
 	// which for a player outside it is itself and those agreeing with it.
 	bool ShownOutOfSync[SessionExt::MaxPlayers] = {};
+
+	// Players this one disagrees with in the desync last assessed, whom it doesn't wait for. In the
+	// lockstep these are also marked for the engine (SessionExt::Is_Out_of_Sync); in V5 only here.
+	bool Disagrees[SessionExt::MaxPlayers] = {};
+	bool Is_Disagreeing(int id) const { return SessionExt::Is_Out_of_Sync(id) || Disagrees[id]; }
 
 	// Removes the houses of players no longer in the game, as the engine does for a lost connection.
 	void Remove_Departed_Houses();

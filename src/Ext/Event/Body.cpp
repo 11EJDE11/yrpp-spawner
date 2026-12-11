@@ -19,6 +19,7 @@
 
 #include "Body.h"
 #include <Spawner/ProtocolZero.h>
+#include <Spawner/V5/V5HostClocked.h>
 
 #include <Helpers/Macro.h>
 #include <EventClass.h>
@@ -49,6 +50,10 @@ void EventExt::RespondEvent()
 				ScenarioClass::Instance->Random.Random();
 		}
 		break;
+
+	case EventTypeExt::HostClockedSwitch:
+		V5HostClocked::OnSwitchEvent(this->HostClockedSwitch.StartFrame, this->HostClockedSwitch.HostHouse);
+		break;
 	}
 }
 
@@ -61,6 +66,9 @@ size_t EventExt::GetDataSize(EventTypeExt type)
 
 	case EventTypeExt::ChatFingerprint:
 		return sizeof(EventExt::ChatFingerprint);
+
+	case EventTypeExt::HostClockedSwitch:
+		return sizeof(EventExt::HostClockedSwitch);
 	}
 
 	return 0;
@@ -72,6 +80,9 @@ const char* EventExt::GetName(EventTypeExt type)
 	{
 	case EventTypeExt::ResponseTime2:
 		return "RESPONSE_TIME2";
+
+	case EventTypeExt::HostClockedSwitch:
+		return "HOST_CLOCKED_SWITCH";
 	}
 
 	return nullptr;

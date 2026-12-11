@@ -17,6 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <algorithm>
 #include "PacketRedundancy.h"
 #include "NetDiagnostics.h"
 
@@ -56,6 +57,8 @@ namespace
 	bool g_lastNoAckValid[PacketRedundancy::MaxPeers];
 
 	int   g_gauge[PacketRedundancy::MaxPeers] = {};
+	int   g_inReceived[PacketRedundancy::MaxPeers] = {};
+	int   g_inMissed[PacketRedundancy::MaxPeers] = {};
 	int   g_duplicates[PacketRedundancy::MaxPeers] = {};
 	DWORD g_lastTick[PacketRedundancy::MaxPeers] = {};
 	DWORD g_lastErrorLogTick = 0;
@@ -136,6 +139,8 @@ void PacketRedundancy::Reset()
 	for (int i = 0; i < MaxPeers; ++i)
 	{
 		g_gauge[i] = 0;
+		g_inReceived[i] = 0;
+		g_inMissed[i] = 0;
 		g_lastNoAckId[i] = 0;
 		g_lastNoAckValid[i] = false;
 		g_lastTick[i] = 0;
@@ -159,6 +164,16 @@ void PacketRedundancy::NoteResend(const ConnectionClass* connection)
 int PacketRedundancy::Duplicates(int peer)
 {
 	return ValidPeer(peer) ? g_duplicates[peer] : 0;
+}
+
+bool PacketRedundancy::InboundCounts(const ConnectionClass* connection, int& received, int& missed)
+{
+	const int peer = PeerIndexForConnection(connection);
+	if (!ValidPeer(peer))
+		return false;
+	received = g_inReceived[peer];
+	missed = g_inMissed[peer];
+	return true;
 }
 
 // Current loss gauge for peer.
@@ -201,6 +216,7 @@ void PacketRedundancy::NoteInboundPacket(const ConnectionClass* connection, int 
 	{
 		// Only forward progress counts.
 		int run = packetId - g_lastNoAckId[peer] - 1;
+		g_inMissed[peer] += std::min(run, 60); // a jump past that is a restart, not loss
 		if (run > InboundGapRunCap)
 			run = InboundGapRunCap;
 
@@ -213,6 +229,9 @@ void PacketRedundancy::NoteInboundPacket(const ConnectionClass* connection, int 
 	else if (g_lastNoAckValid[peer] && packetId < g_lastNoAckId[peer])
 	{
 		// A late id was reordered, not lost: refund what the gap charged.
+		if (g_inMissed[peer] > 0)
+			--g_inMissed[peer];
+		++g_inReceived[peer];
 		DecayGauge(peer);
 		g_gauge[peer] -= InboundGapBump;
 		if (g_gauge[peer] < 0)
@@ -221,6 +240,7 @@ void PacketRedundancy::NoteInboundPacket(const ConnectionClass* connection, int 
 
 	if (!g_lastNoAckValid[peer] || packetId > g_lastNoAckId[peer])
 	{
+		++g_inReceived[peer];
 		g_lastNoAckId[peer] = packetId;
 		g_lastNoAckValid[peer] = true;
 	}

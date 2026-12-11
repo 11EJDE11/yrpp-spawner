@@ -155,6 +155,8 @@ public:
 	int MaxAhead;
 	int PreCalcMaxAhead;
 	byte MaxLatencyLevel;
+	// Test: how the measured response time picks a latency rung (percent, extra frames), and the
+	// lowest rung's MaxAhead. Defaults keep the shipped behaviour.
 	bool FrameAwareGate;
 	bool FastRetransmit;
 	bool RetransmitBackoff;
@@ -177,6 +179,32 @@ public:
 	char TunnelIp[0x20];
 	int  TunnelPort;
 	int  ListenPort;
+
+	// V5 server-clocked tunnel ([V5] section). In V5 mode every player's Port is their V5 slot.
+	bool V5Enabled;
+	char V5ServerIp[64];
+	int  V5ServerPort;
+	unsigned int V5GameId;
+	int  V5Slot;
+	char V5Token[24];
+	int  V5BufferFrames;
+
+	// Host-clocked: V5 with the host's spawner as the sequencer, through the game's own connections.
+	bool V5HostClocked;
+	bool V5Auto;          // start in the lockstep; the game master switches to host-clocked when it's better
+	wchar_t V5Host[20];   // the host's player name
+	bool V5EqualDelay;       // every player's orders are held towards the farthest player's round trip
+	int  V5EqualDelayPercent; // how far: 100 = all as long as the farthest, 50 = halfway from their own
+	bool V5TrimBacklog;      // a player a few frames behind draws less until caught up
+	bool V5SmoothSwitch;     // switching from the lockstep: start early and ease each player into it
+	int  V5AutoGainPercent;  // Auto switches when host-clocked gains at least 20 ms and this much of the lockstep's delay
+	bool V5PauseWhenUnheard; // the host's clock stops while most players aren't getting its frames
+	bool V5MoveHost;         // Auto: the sequencer moves to another player when that is clearly better
+	bool V5SequencerReads;   // the host's sequencer takes the players' orders off the socket itself
+	int  V5HostDelayMs;   // the host's own commands are held this long; -1 = the best other player's round trip
+	int  V5TakeoverSilenceMs;     // no DOWN this long: the others take over from the host (0 = never)
+	int  V5TakeoverSoloSilenceMs; // the same with one player left (0 = never: it could be that player who went)
+	int  V5StartFrame;    // the lockstep runs until this frame, then host-clocked V5 takes over; 0 = from the start
 
 	// Players Options
 	PlayerConfig Players[8];
@@ -295,6 +323,29 @@ public:
 		, TunnelIp { "0.0.0.0" }
 		, TunnelPort { 0 }
 		, ListenPort { 1234 }
+
+		, V5Enabled { false }
+		, V5ServerIp { "" }
+		, V5ServerPort { 50005 }
+		, V5GameId { 0 }
+		, V5Slot { 0 }
+		, V5Token { "" }
+		, V5BufferFrames { 1 }
+		, V5HostClocked { false }
+		, V5Auto { false }
+		, V5Host { L"" }
+		, V5EqualDelay { true }
+		, V5EqualDelayPercent { 50 }
+		, V5SmoothSwitch { false }
+		, V5TrimBacklog { true }
+		, V5AutoGainPercent { 15 }
+		, V5PauseWhenUnheard { true }
+		, V5MoveHost { true }
+		, V5SequencerReads { true }
+		, V5HostDelayMs { -1 }
+		, V5TakeoverSilenceMs { 8000 }
+		, V5TakeoverSoloSilenceMs { 0 }
+		, V5StartFrame { 0 }
 
 		// Players Options
 		, Players {

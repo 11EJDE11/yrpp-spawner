@@ -55,6 +55,8 @@
 #include <CommBufferClass.h>
 #include <IPXConnClass.h>
 #include <WinsockInterfaceClass.h>
+#include <Spawner/V5/V5.h>
+#include <Spawner/V5/V5HostClocked.h>
 
 // Netcode pieces of this spawner that keep their own state across frames, and
 // so must start over when a save is loaded mid-game.
@@ -91,6 +93,7 @@
 #include <cstdio>
 #include <cstring>
 #include <windowsx.h>
+
 
 
 DesyncDialogClass DesyncDialog;
@@ -244,6 +247,10 @@ namespace
 	{
 		void Before_Load()
 		{
+			// A host-clocked game stops V5 on every machine, and the loaded game starts in the
+			// lockstep, with its settings, through the engine's handshake for a loaded game.
+			V5::StopForReload();
+
 #ifdef DESYNC_RELOAD_REPLAY
 			// A recording cannot go back in time; it ends at the desync, which is what is wanted to
 			// find out what went wrong. The load would start a new one over it, so recording stops.
@@ -284,6 +291,13 @@ namespace
 			if (Spawner::GetConfig()->AutoSaveInterval > 0) {
 				Spawner::NextAutoSaveFrame = Unsorted::CurrentFrame + Spawner::GetConfig()->AutoSaveInterval;
 			}
+		}
+
+		// Once the loaded game is set up, with the players who left during the load gone.
+		void After_Reload()
+		{
+			// A host-clocked game goes host-clocked again a few seconds in.
+			V5::AfterReload();
 		}
 	}
 
@@ -381,6 +395,9 @@ DesyncDialogOutcomeType DesyncDialogClass::Run()
 
 		Check_Heartbeat_Timeouts();
 		Update_Chat_Placeholder();
+
+		// A host-clocked game's host can go silent while the panels are open: the others take over.
+		V5HostClocked::TakeoverTick();
 
 		/**
 		 *  The game master chose to go back to a save.
@@ -978,11 +995,7 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 
 	// The others went back to a save this player couldn't load.
 	if (QuitPending) {
-		Send_Sign_Off();
-		WWMessageBox::Instance.Process(
-			StringTable::TryFetchString("GUI:DesyncReloadFailed",
-				L"The game went out of sync, and this player couldn't go back to the save the others went back to."),
-			StringTable::LoadString(GameStrings::TXT_OK), nullptr);
+		Leave_Reload_Failed();
 		return DESYNC_ACTION_QUIT;
 	}
 
@@ -1018,7 +1031,9 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 
 		EventClass& event = EventClass::DoList[i];
 
-		if (event.Type != EventType::FrameInfo || event.Frame != current_frame) {
+		// One already executed is not compared by the engine either (V5 marks the headers of the
+		// frames it unpacks so, which carry no CRC, and a game V5 hands back may still have some).
+		if (event.Type != EventType::FrameInfo || event.Frame != current_frame || event.IsExecuted) {
 			continue;
 		}
 
@@ -1048,7 +1063,7 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 	Debug::Log("DesyncDialog: desync detected on frame %u.\n", current_frame);
 	for (int i = 0; i < EventClass::DoList.Count; i++) {
 		const EventClass& event = EventClass::DoList[i];
-		if (event.Type == EventType::FrameInfo && event.Frame == current_frame) {
+		if (event.Type == EventType::FrameInfo && event.Frame == current_frame && !event.IsExecuted) {
 			const int index = static_cast<int>((event.Frame - event.FrameInfo.Delay) & 0xFF);
 			Debug::Log("DesyncDialog:   house %d delay %d: CRC %08X, ours %08X%s\n", event.HouseIndex,
 				static_cast<int>(event.FrameInfo.Delay), event.FrameInfo.CRC, EventClass::LatestFramesCRC[index],
@@ -1057,90 +1072,7 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 	}
 	DesyncFrame = static_cast<int>(current_frame);
 
-	/**
-	 *  Out of sync again soon after going back to a save: that save leads to a
-	 *  desync too, so the next one back is offered instead.
-	 */
-	if (LastReloadFrame >= 0) {
-		const int window = (std::max)(Spawner::GetConfig()->AutoSaveInterval, 900);
-		if (DesyncFrame <= LastReloadDesyncFrame + window && !Is_Failed_Save(LastReloadFrame)) {
-			Debug::Log("DesyncDialog: out of sync again after loading the save from frame %d.\n", LastReloadFrame);
-			FailedSaveFrames.push_back(LastReloadFrame);
-		}
-		LastReloadFrame = -1;
-	}
-
-	const int own_id = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
-
-	/**
-	 *  The largest group of players that agree is the game that goes on. If
-	 *  there is one, the players outside it are dropped by everyone in it, and
-	 *  each of them drops out itself rather than playing on alone. If there is
-	 *  no single largest group (a 1v1, or an even split), each group carries on
-	 *  without the players it disagrees with.
-	 */
-	int own_group = 1;
-	int largest_other = 0;
-	int largest_other_id = -1;
-	bool largest_other_unique = false;
-	for (int id = 0; id < SessionExt::MaxPlayers; id++) {
-		if (!has_crc[id] || id == own_id) {
-			continue;
-		}
-
-		if (agrees[id]) {
-			own_group++;
-			continue;
-		}
-
-		int count = 0;
-		for (int other = 0; other < SessionExt::MaxPlayers; other++) {
-			if (has_crc[other] && other != own_id && !agrees[other]
-				&& crc_frame[other] == crc_frame[id] && house_crc[other] == house_crc[id]) {
-				count++;
-			}
-		}
-
-		if (count > largest_other) {
-			largest_other = count;
-			largest_other_id = id;
-			largest_other_unique = true;
-		} else if (count == largest_other && (crc_frame[id] != crc_frame[largest_other_id]
-			|| house_crc[id] != house_crc[largest_other_id])) {
-			largest_other_unique = false;
-		}
-
-		// Whatever happens next, the engine must not compare its frames with ours.
-		SessionExt::Mark_Player_As_Out_of_Sync(id);
-	}
-
-	const bool out_of_majority = largest_other > own_group;
-	OutOfMajority = out_of_majority;
-	ResumeSent = false;
-	std::fill(std::begin(ResumeFrom), std::end(ResumeFrom), false);
-
-	/**
-	 *  The engine's out-of-sync flags are the players this one disagrees with.
-	 *  The dialog shows everyone the same: the players outside the largest
-	 *  group, so a player outside it shows itself as the one out of sync.
-	 */
-	for (int id = 0; id < SessionExt::MaxPlayers; id++) {
-		ShownOutOfSync[id] = SessionExt::Is_Out_of_Sync(id);
-	}
-	if (out_of_majority && largest_other_unique) {
-		for (int id = 0; id < SessionExt::MaxPlayers; id++) {
-			if (has_crc[id]) {
-				ShownOutOfSync[id] = id == own_id || agrees[id]
-					|| crc_frame[id] != crc_frame[largest_other_id] || house_crc[id] != house_crc[largest_other_id];
-			}
-		}
-		if (own_id >= 0) {
-			ShownOutOfSync[own_id] = true;
-		}
-	}
-	Debug::Log("DesyncDialog: %d players agree with this one, the largest other group is %d; this player is %s.\n",
-		own_group, largest_other, out_of_majority ? "outside the majority"
-			: own_group > largest_other ? "in the majority" : "in an even split");
+	const bool out_of_majority = Assess_Desync(has_crc, agrees, crc_frame, house_crc, true);
 
 	/**
 	 *  Write the engine's sync-debug dump (SYNC*.TXT) for the offending event,
@@ -1158,9 +1090,9 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 		const Randomizer random = ScenarioClass::Instance->Random;
 
 		if (Game::EnableMPSyncDebug) {
-			for (int slot = 0; slot < 256; slot++) {
-				EventClass::Print_CRCs_All_Players(slot, offending_event);
-			}
+			// The engine writes this once per frame slot, 256 files (~180 MB, seconds of freeze) that
+			// differ only in the random number each one draws to print. One is the same information.
+			EventClass::Print_CRCs_All_Players(0, offending_event);
 		} else {
 			EventClass::Print_CRCs_Current_Player(offending_event);
 		}
@@ -1173,18 +1105,14 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 	 *  the game master to choose. Without one, carry on without the players
 	 *  who disagree with the majority.
 	 */
-	const DesyncDialogOutcomeType outcome = Has_Save_To_Offer() ? Run() : DESYNC_OUTCOME_CONTINUE;
+	const DesyncDialogOutcomeType outcome = Offer_Choice();
 
 	if (outcome == DESYNC_OUTCOME_CONTINUE && out_of_majority) {
 		/**
 		 *  The others agree with each other and not with us: they are dropping
 		 *  us, so leave rather than play on alone.
 		 */
-		Send_Sign_Off();
-		WWMessageBox::Instance.Process(
-			StringTable::TryFetchString("GUI:DesyncYouWereRemoved",
-				L"Your game went out of sync with the other players, and you have been removed from it."),
-			StringTable::LoadString(GameStrings::TXT_OK), nullptr);
+		Leave_Removed();
 		return DESYNC_ACTION_QUIT;
 	}
 
@@ -1240,6 +1168,223 @@ DesyncActionType DesyncDialogClass::Check_And_Handle_Desync()
 		Send_Sign_Off();
 		return DESYNC_ACTION_QUIT;
 	}
+}
+
+
+/**
+ *  The part of a desync the lockstep and V5 share; see the header.
+ */
+bool DesyncDialogClass::Assess_Desync(const bool has_crc[], const bool agrees[], const int crc_frame[],
+	const unsigned int house_crc[], bool mark_engine)
+{
+	/**
+	 *  Out of sync again soon after going back to a save: that save leads to a
+	 *  desync too, so the next one back is offered instead.
+	 */
+	if (LastReloadFrame >= 0) {
+		const int window = (std::max)(Spawner::GetConfig()->AutoSaveInterval, 900);
+		if (DesyncFrame <= LastReloadDesyncFrame + window && !Is_Failed_Save(LastReloadFrame)) {
+			Debug::Log("DesyncDialog: out of sync again after loading the save from frame %d.\n", LastReloadFrame);
+			FailedSaveFrames.push_back(LastReloadFrame);
+		}
+		LastReloadFrame = -1;
+	}
+
+	const int own_id = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
+	std::fill(std::begin(Disagrees), std::end(Disagrees), false);
+
+	/**
+	 *  The largest group of players that agree is the game that goes on. If
+	 *  there is one, the players outside it are dropped by everyone in it, and
+	 *  each of them drops out itself rather than playing on alone. If there is
+	 *  no single largest group (a 1v1, or an even split), each group carries on
+	 *  without the players it disagrees with.
+	 */
+	int own_group = 1;
+	int largest_other = 0;
+	int largest_other_id = -1;
+	bool largest_other_unique = false;
+	for (int id = 0; id < SessionExt::MaxPlayers; id++) {
+		if (!has_crc[id] || id == own_id) {
+			continue;
+		}
+
+		if (agrees[id]) {
+			own_group++;
+			continue;
+		}
+
+		int count = 0;
+		for (int other = 0; other < SessionExt::MaxPlayers; other++) {
+			if (has_crc[other] && other != own_id && !agrees[other]
+				&& crc_frame[other] == crc_frame[id] && house_crc[other] == house_crc[id]) {
+				count++;
+			}
+		}
+
+		if (count > largest_other) {
+			largest_other = count;
+			largest_other_id = id;
+			largest_other_unique = true;
+		} else if (count == largest_other && (crc_frame[id] != crc_frame[largest_other_id]
+			|| house_crc[id] != house_crc[largest_other_id])) {
+			largest_other_unique = false;
+		}
+
+		// Whatever happens next, the engine must not compare its frames with ours.
+		Disagrees[id] = true;
+		if (mark_engine) {
+			SessionExt::Mark_Player_As_Out_of_Sync(id);
+		}
+	}
+
+	const bool out_of_majority = largest_other > own_group;
+	OutOfMajority = out_of_majority;
+	ResumeSent = false;
+	std::fill(std::begin(ResumeFrom), std::end(ResumeFrom), false);
+
+	/**
+	 *  The engine's out-of-sync flags are the players this one disagrees with.
+	 *  The dialog shows everyone the same: the players outside the largest
+	 *  group, so a player outside it shows itself as the one out of sync.
+	 */
+	for (int id = 0; id < SessionExt::MaxPlayers; id++) {
+		ShownOutOfSync[id] = Is_Disagreeing(id);
+	}
+	if (out_of_majority && largest_other_unique) {
+		for (int id = 0; id < SessionExt::MaxPlayers; id++) {
+			if (has_crc[id]) {
+				ShownOutOfSync[id] = id == own_id || agrees[id]
+					|| crc_frame[id] != crc_frame[largest_other_id] || house_crc[id] != house_crc[largest_other_id];
+			}
+		}
+		if (own_id >= 0) {
+			ShownOutOfSync[own_id] = true;
+		}
+	}
+	Debug::Log("DesyncDialog: %d players agree with this one, the largest other group is %d; this player is %s.\n",
+		own_group, largest_other, out_of_majority ? "outside the majority"
+			: own_group > largest_other ? "in the majority" : "in an even split");
+
+	return out_of_majority;
+}
+
+
+/**
+ *  A host-clocked game's desync, as its sequencer reported it with its clock stopped. The panel is
+ *  the lockstep's; what is done with its decision is the caller's (V5), which knows nothing of
+ *  the engine's connections: in V5 the houses that leave do so through the event stream, so that
+ *  everyone still in the game executes their leaving on the same frame.
+ */
+DesyncV5ActionType DesyncDialogClass::Handle_V5_Desync(int frame, const int* houses, const unsigned int* crcs,
+	int count, unsigned int survivors)
+{
+	if (Is_Active()) {
+		Debug::Log("DesyncDialog: V5 desync ignored (dialog already open).\n");
+		return DESYNC_V5_NONE;
+	}
+
+	// The game master already chose a save (this player hadn't heard of the desync yet).
+	if (Has_Pending_Reload()) {
+		return DESYNC_V5_LOAD;
+	}
+
+	if (QuitPending) {
+		return DESYNC_V5_QUIT;
+	}
+
+	const int own_id = HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ArrayIndex : -1;
+
+	// This player's own CRC is the one it reported, or failing that the one it took.
+	unsigned int own_crc = EventClass::LatestFramesCRC[frame & 0xFF];
+	for (int i = 0; i < count; i++) {
+		if (houses[i] == own_id) {
+			own_crc = crcs[i];
+		}
+	}
+
+	bool has_crc[SessionExt::MaxPlayers] = {};
+	bool agrees[SessionExt::MaxPlayers] = {};
+	int crc_frame[SessionExt::MaxPlayers] = {};
+	unsigned int house_crc[SessionExt::MaxPlayers] = {};
+
+	Debug::Log("DesyncDialog: V5 desync on frame %d (this player is on frame %d).\n", frame, Unsorted::CurrentFrame);
+	for (int i = 0; i < count; i++) {
+		const int id = houses[i];
+		if (id < 0 || id >= SessionExt::MaxPlayers) {
+			continue;
+		}
+		has_crc[id] = true;
+		crc_frame[id] = frame;
+		house_crc[id] = crcs[i];
+		agrees[id] = crcs[i] == own_crc;
+		Debug::Log("DesyncDialog:   house %d: CRC %08X, ours %08X%s\n", id, crcs[i], own_crc,
+			(survivors >> id) & 1 ? "" : " (leaves the stream)");
+	}
+
+	DesyncFrame = frame;
+	const bool out_of_majority = Assess_Desync(has_crc, agrees, crc_frame, house_crc, false);
+
+	const DesyncDialogOutcomeType outcome = Offer_Choice();
+
+	switch (outcome) {
+
+	case DESYNC_OUTCOME_LOAD:
+		return DESYNC_V5_LOAD;
+
+	case DESYNC_OUTCOME_CONTINUE:
+		if (out_of_majority) {
+			return DESYNC_V5_REMOVED;
+		}
+
+		if (own_id < 0 || own_id >= 32 || !((survivors >> own_id) & 1)) {
+			return DESYNC_V5_SPLIT;
+		}
+
+		/**
+		 *  The houses outside the group going on leave through the event stream (their EXITs, from
+		 *  the sequencer), so no REMOVEPLAYER is needed for them; those who left while the dialog
+		 *  was open did so through it too, or have their houses removed here as in the lockstep.
+		 *  Nothing is marked for the engine: its frames must skip a house on the same frame on
+		 *  every machine, which only the stream does.
+		 */
+		for (int id = 0; id < SessionExt::MaxPlayers; id++) {
+			if (has_crc[id] && !((survivors >> id) & 1)) {
+				PlayerRemoved[id] = true;
+			}
+		}
+		Remove_Departed_Houses();
+		for (int id = 0; id < SessionExt::MaxPlayers; id++) {
+			if (PlayerLeft[id]) {
+				PlayerRemoved[id] = true;
+			}
+		}
+		return DESYNC_V5_CONTINUE;
+
+	case DESYNC_OUTCOME_QUIT:
+	default:
+		return DESYNC_V5_QUIT;
+	}
+}
+
+
+void DesyncDialogClass::Leave_Removed()
+{
+	Send_Sign_Off();
+	WWMessageBox::Instance.Process(
+		StringTable::TryFetchString("GUI:DesyncYouWereRemoved",
+			L"Your game went out of sync with the other players, and you have been removed from it."),
+		StringTable::LoadString(GameStrings::TXT_OK), nullptr);
+}
+
+
+void DesyncDialogClass::Leave_Reload_Failed()
+{
+	Send_Sign_Off();
+	WWMessageBox::Instance.Process(
+		StringTable::TryFetchString("GUI:DesyncReloadFailed",
+			L"The game went out of sync, and this player couldn't go back to the save the others went back to."),
+		StringTable::LoadString(GameStrings::TXT_OK), nullptr);
 }
 
 
@@ -1840,7 +1985,7 @@ bool DesyncDialogClass::Everyone_Resumed() const
 		}
 
 		const int id = node->HouseIndex;
-		if (id >= 0 && id < SessionExt::MaxPlayers && !SessionExt::Is_Out_of_Sync(id) && !ResumeFrom[id]) {
+		if (id >= 0 && id < SessionExt::MaxPlayers && !Is_Disagreeing(id) && !ResumeFrom[id]) {
 			return false;
 		}
 	}
@@ -2003,6 +2148,7 @@ void DesyncDialogClass::Perform_Pending_Reload()
 	SessionClass::Instance.LoadGame = 1;
 
 	std::fill(std::begin(SessionExt::IsOutOfSync), std::end(SessionExt::IsOutOfSync), false);
+	std::fill(std::begin(Disagrees), std::end(Disagrees), false);
 	std::fill(std::begin(PlayerRemoved), std::end(PlayerRemoved), false);
 	LastReloadFrame = save_frame;
 	LastReloadDesyncFrame = DesyncFrame;
@@ -2031,6 +2177,8 @@ void DesyncDialogClass::Perform_Pending_Reload()
 		save_frame / 60 / 60, save_frame / 60 % 60);
 	MessageListClass::Instance.PrintMessage(message, RulesClass::Instance->MessageDelay,
 		HouseClass::CurrentPlayer ? HouseClass::CurrentPlayer->ColorSchemeIndex : -1, false);
+
+	Reload_Hooks::After_Reload();
 }
 
 

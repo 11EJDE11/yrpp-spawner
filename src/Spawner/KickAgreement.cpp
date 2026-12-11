@@ -70,6 +70,7 @@
 #include <cstring>
 #include <vector>
 
+
 namespace
 {
 	using namespace KickAgreement;
@@ -82,6 +83,8 @@ namespace
 	constexpr int EventsPerPacket = 3;
 	constexpr int MaxRelayPackets = 127;         // what Seq and Total can number
 	constexpr DWORD HeardRecentlyMs = 3000;      // still hears a player: something arrived from it this recently
+	constexpr DWORD LongSilentMs = 10000;        // a player silent this long isn't asked how far it got: it won't say
+	constexpr DWORD GoneSilentMs = 20000;        // just after a removal, another player silent this long goes too
 	constexpr int CancelledFrame = -2;           // KICK_COMMIT's Frame when a deputy calls its decision off
 	constexpr DWORD AnnounceEveryMs = 1000;
 	constexpr DWORD MaxHoldMs = 30000;           // the longest frames wait for a decision: every round and the relay, with time to spare
@@ -156,6 +159,8 @@ namespace
 	bool VotedOut = false;
 	int VotedOutTimeouts = 0;
 	bool HasLeft = false;      // this player gave up its wait and is leaving: it takes no further part
+	bool Crashed[MaxPlayers] = {}; // houses whose game said it crashed: removed as soon as no other removal is open
+	bool CrashSent = false;        // this player's own crash request went out
 	constexpr DWORD VoteRequestEveryMs = 5000;
 
 	std::vector<unsigned long long> Seen; // packets already handled and passed on
@@ -191,8 +196,10 @@ namespace
 		return SessionClass::Instance.MasterPlayerID();
 	}
 
+	DWORD Silent_Ms(int house);
+
 	// Who removes the master if it is the one that has gone: the connected player with the lowest
-	// house id after it.
+	// house id after it, passing over any long silent (gone too).
 	int Deputy()
 	{
 		const int master = Master();
@@ -201,7 +208,7 @@ namespace
 		for (int i = 0; i < players.Count; i++)
 		{
 			const int house = players[i] ? players[i]->HouseIndex : -1;
-			if (house >= 0 && house != master && (deputy == -1 || house < deputy))
+			if (house >= 0 && house != master && (deputy == -1 || house < deputy) && Silent_Ms(house) < LongSilentMs)
 				deputy = house;
 		}
 		return deputy;
@@ -222,6 +229,22 @@ namespace
 			return last != 0 && GetTickCount() - last < HeardRecentlyMs;
 		}
 		return false;
+	}
+
+	// How long since anything arrived from this house; 0 if nothing ever did or it isn't a player here.
+	DWORD Silent_Ms(int house)
+	{
+		auto& players = NodeNameType::Array;
+		for (int i = 1; i < players.Count; i++)
+		{
+			NodeNameType* node = players[i];
+			if (node == nullptr || node->HouseIndex != house)
+				continue;
+
+			const DWORD last = PacketBundling::LastReceived(static_cast<int>(node->Address.sin_addr.s_addr) - 1);
+			return last != 0 ? GetTickCount() - last : 0;
+		}
+		return 0;
 	}
 
 	// Whether the house is still a player here: one removed is gone from the list.
@@ -672,7 +695,9 @@ namespace
 		for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
 		{
 			const int house = ipx.Connection[i] ? ipx.Connection[i]->ID : -1;
-			if (Valid_House(house) && house != target)
+			// Two killed at once: waiting for the other one's answer took the gather's three rounds.
+			// One whose game crashed won't answer either (soak13: two crashed together froze the rest 15 s).
+			if (Valid_House(house) && house != target && Silent_Ms(house) < LongSilentMs && !Crashed[house])
 				Decision.Expected[house] = true;
 		}
 
@@ -963,23 +988,33 @@ TimeoutAction KickAgreement::On_Timeout(int connection_index)
 		Reset_Decision();
 	}
 
+	// The master and another gone together: asking the master to remove the other waited for ever
+	// (kill8). The master goes first; the other follows in the grace after a removal.
+	int target2 = target;
+	if (target2 != Master() && Master() != Me() && Silent_Ms(Master()) >= LongSilentMs)
+	{
+		Debug::Log("[KickAgreement] The master, house %d, is silent too (%u s): removing it first.\n", Master(),
+			static_cast<unsigned>(Silent_Ms(Master()) / 1000));
+		target2 = Master();
+	}
+
 	// The master decides, or its deputy when it is the master this player can't hear.
-	const int decider = target == Master() ? Deputy() : Master();
+	const int decider = target2 == Master() ? Deputy() : Master();
 	if (decider == Me())
 	{
-		Start_Decision(target);
+		Start_Decision(target2);
 		return TimeoutAction::KeepWaiting;
 	}
 
 	if (RequestTimeouts++ == 0)
 	{
-		Debug::Log("[KickAgreement] Asking house %d to remove house %d.\n", decider, target);
+		Debug::Log("[KickAgreement] Asking house %d to remove house %d.\n", decider, target2);
 
 		ExtGlobalPacketType packet {};
 		packet.Command = EXT_NET_KICK_REQUEST;
 		packet.Kick.DecisionID = NextRequestID++;
 		packet.Kick.MasterID = static_cast<char>(decider);
-		packet.Kick.TargetID = static_cast<char>(target);
+		packet.Kick.TargetID = static_cast<char>(target2);
 		Send(packet);
 		return TimeoutAction::KeepWaiting;
 	}
@@ -996,7 +1031,7 @@ TimeoutAction KickAgreement::On_Timeout(int connection_index)
 			return TimeoutAction::KeepWaiting;
 		}
 
-		Debug::Log("[KickAgreement] House %d didn't act; removing house %d the engine's way.\n", decider, target);
+		Debug::Log("[KickAgreement] House %d didn't act; removing house %d the engine's way.\n", decider, target2);
 		return TimeoutAction::Vanilla;
 	}
 
@@ -1026,10 +1061,29 @@ bool KickAgreement::Handle_Global_Packet(const ExtGlobalPacketType* packet, cons
 	Seen.push_back(key);
 	Broadcast(*packet);
 
+	const auto& kick = packet->Kick;
+
+	// A player asking for its own removal: its game crashed. Every player remembers it, so whoever
+	// decides - another removal may be open now, or the master may change - removes it next (Update).
+	// In a 1v1 too, where there is nobody to agree with: the other player is removed straight away.
+	if (packet->Command == EXT_NET_KICK_REQUEST && kick.ByVote && kick.FromID == kick.TargetID && Valid_House(kick.TargetID)
+		&& kick.TargetID != Me() && !Crashed[kick.TargetID] && CutoffFrame[kick.TargetID] < 0 && Connected(kick.TargetID))
+	{
+		Crashed[kick.TargetID] = true;
+		Debug::Log("[KickAgreement] House %d's game crashed or left (frame %d).\n", kick.TargetID, Unsorted::CurrentFrame);
+
+		// The master asking everyone how far they got stops waiting for it.
+		if (Decision.Active && Decision.Gathering && Decision.Master == Me()
+			&& Decision.Expected[kick.TargetID] && !Decision.HaveState[kick.TargetID])
+		{
+			Decision.Expected[kick.TargetID] = false;
+			Debug::Log("[KickAgreement] Decision %d: not waiting for house %d to say how far it got.\n", Decision.ID, kick.TargetID);
+			Check_Gather();
+		}
+	}
+
 	if (!Applicable())
 		return true;
-
-	const auto& kick = packet->Kick;
 
 	switch (packet->Command)
 	{
@@ -1115,6 +1169,57 @@ void KickAgreement::Update()
 	{
 		RemoveEveryone = false;
 		Remove_Everyone();
+	}
+
+	// A player whose game crashed, once no other removal is open.
+	if (!Decision.Active && !VotedOut && Applicable())
+	{
+		for (int house = 0; house < MaxPlayers; house++)
+		{
+			if (!Crashed[house])
+				continue;
+			if (!Connected(house) || CutoffFrame[house] >= 0)
+			{
+				Crashed[house] = false;
+				continue;
+			}
+			if ((house == Master() ? Deputy() : Master()) == Me())
+			{
+				Debug::Log("[KickAgreement] Removing house %d: its game crashed or left.\n", house);
+				Start_Decision(house, -1, true);
+			}
+			break;
+		}
+
+		// Just after a removal, another player as long gone: the engine's wait would take a whole timeout
+		// more to name it (two players killed together froze the rest 37.5 s, one 22 s).
+		if (!Decision.Active && LastRemovalTick != 0 && now - LastRemovalTick < AfterRemovalGraceMs)
+		{
+			for (int house = 0; house < MaxPlayers; house++)
+			{
+				if (house == Me() || !Connected(house) || CutoffFrame[house] >= 0 || Silent_Ms(house) < GoneSilentMs)
+					continue;
+				if ((house == Master() ? Deputy() : Master()) == Me())
+				{
+					Debug::Log("[KickAgreement] Removing house %d too: nothing from it for %u s.\n", house,
+						static_cast<unsigned>(Silent_Ms(house) / 1000));
+					Start_Decision(house);
+				}
+				break;
+			}
+		}
+	}
+	else if (SessionClass::IsMultiplayer() && HouseClass::CurrentPlayer && IPXManagerClass::Instance.NumConnections == 1)
+	{
+		// A 1v1: the engine's own removal, as its timeout would do 20 s later.
+		auto& ipx = IPXManagerClass::Instance;
+		const int house = ipx.Connection[0] ? ipx.Connection[0]->ID : -1;
+		if (Valid_House(house) && Crashed[house])
+		{
+			Crashed[house] = false;
+			Debug::Log("[KickAgreement] Removing house %d: its game crashed.\n", house);
+			Kick_Player_Now(0);
+		}
 	}
 
 	if (!Decision.Active)
@@ -1221,8 +1326,72 @@ void KickAgreement::Reset()
 	CutOff = false;
 	RemoveEveryone = false;
 	LastRemovalTick = 0;
+	std::fill(std::begin(Crashed), std::end(Crashed), false);
+	CrashSent = false;
 	Seen.clear();
 	Cancelled.clear();
+}
+
+namespace
+{
+	void Ask_Own_Removal(const char* why)
+	{
+		auto& ipx = IPXManagerClass::Instance;
+		if (CrashSent || HasLeft || Unsorted::CurrentFrame <= 0 || !SessionClass::IsMultiplayer() || !HouseClass::CurrentPlayer
+			|| ipx.NumConnections < 1)
+			return;
+		CrashSent = true;
+
+	// Sent as a vote: the player is gone for sure, so nobody waits to see whether others still hear it.
+	// In a 1v1 it goes to the other player, who removes this one by itself.
+	const int me = Me();
+	const int decider = Applicable() ? (me == Master() ? Deputy() : Master())
+		: ipx.Connection[0] ? ipx.Connection[0]->ID : -1;
+	if (!Valid_House(decider))
+		return;
+
+	Debug::Log("[KickAgreement] %s at frame %d; asking house %d to remove this player now.\n",
+		why, Unsorted::CurrentFrame, decider);
+
+	ExtGlobalPacketType packet {};
+	packet.Command = EXT_NET_KICK_REQUEST;
+	packet.Kick.DecisionID = NextRequestID++;
+	packet.Kick.MasterID = static_cast<char>(decider);
+	packet.Kick.TargetID = static_cast<char>(me);
+	packet.Kick.ByVote = 1;
+	Send(packet);
+
+	// The engine sends global packets again until they are acknowledged, but this process won't be
+	// there for that: a few more copies now (each player handles the request once).
+	for (int i = 0; i < 2; i++)
+	{
+		Sleep(15);
+		Broadcast(packet);
+	}
+	}
+}
+
+void KickAgreement::On_Crash()
+{
+	Ask_Own_Removal("This game has crashed");
+}
+
+void KickAgreement::On_Leave(int retcode)
+{
+	char why[96];
+	sprintf_s(why, "Leaving from the wait for players (it returned %d)", retcode);
+	Ask_Own_Removal(why);
+}
+
+// Queue_AI_Multiplayer, just after Wait_For_Players returned other than "go on" (0x648081 is
+// `mov eax, Session`): the player quit from the wait dialog, or the wait gave up. The game ends here
+// without a word to the others; a player quitting while the rest waited for someone killed made them
+// wait a whole timeout more for the quitter, and each further quit another.
+DEFINE_HOOK(0x648081, QueueAIMultiplayer_WaitFailed_AskOwnRemoval, 0x5)
+{
+	GET(int, retcode, ESI);
+	KickAgreement::On_Leave(retcode);
+	return 0;
 }
 
 void KickAgreement::Before_Execute_DoList()

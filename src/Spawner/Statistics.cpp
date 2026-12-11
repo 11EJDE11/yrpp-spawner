@@ -39,6 +39,18 @@ bool __forceinline IsStatisticsEnabled()
 	return false;
 }
 
+// A replacement frame queue (V5) ending the game on a lost connection: what Queue_AI_Multiplayer
+// does on its own connection-lost path (0x648285), behind the same gate as the hooks on it.
+void SendStatisticsOnNetworkAbort()
+{
+	if (!IsStatisticsEnabled() && SessionClass::Instance.GameMode != GameMode::Internet)
+		return;
+
+	Game::Network::ConnectionLost = 1;
+	Game::RegisterGameEndTime();
+	Game::SendStatisticsPacket();
+}
+
 // Write stats.dmp
 DEFINE_HOOK(0x6C856C, SendStatisticsPacket_WriteStatisticsDump, 0x5)
 {

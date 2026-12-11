@@ -17,6 +17,8 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <Spawner/KickAgreement.h>
+#include <Spawner/V5/V5.h>
 #include <Utilities/Macro.h>
 
 int TopLevelExceptionFilter(EXCEPTION_POINTERS* ExceptionInfo)
@@ -80,6 +82,17 @@ DEFINE_HOOK(0x6BE068, TopLevelExceptionHandler, 0x7)
 	{
 		R->EAX(EXCEPTION_CONTINUE_EXECUTION);
 		return 0x6BE074;
+	}
+
+	// The game is ending. Tell the other players now, so they don't wait out a timeout for it: the
+	// host-clocked game's host hands the sequencer over, a player of a lockstep game asks for its own
+	// removal. Once: whatever goes wrong in here ends up back in this handler.
+	static bool told = false;
+	if (!told)
+	{
+		told = true;
+		if (!V5::OnCrash())
+			KickAgreement::On_Crash();
 	}
 
 	return 0;

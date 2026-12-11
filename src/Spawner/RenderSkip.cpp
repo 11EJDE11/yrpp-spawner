@@ -18,6 +18,7 @@
 */
 
 #include "RenderSkip.h"
+#include "V5/V5.h"
 
 #include <windows.h>
 
@@ -28,6 +29,7 @@
 #include <Utilities/Debug.h>
 #include <Replay/ReplaySeek.h>
 #include <Replay/ReplayControls.h>
+
 
 bool RenderSkip::Enabled = true;
 int  RenderSkip::MinProcessMs = 20;
@@ -154,6 +156,9 @@ bool RenderSkip::ShouldRenderThisFrame()
 {
 	// Multiplayer only. Single player never runs InitNetwork, so the settings
 	// would otherwise stay at their defaults.
+	if (V5::SkipRender())
+		return false;
+
 	if (!Enabled || SessionClass::IsSingleplayer())
 		return true;
 
@@ -198,8 +203,10 @@ bool RenderSkip::ShouldRenderThisFrame()
 			g_releaseRun = (projectedUs < releaseBudget * 1000) ? g_releaseRun + 1 : 0;
 	}
 
-	// Drop the throttle after a long engagement and re-check.
-	if (g_active && (int)Unsorted::CurrentFrame - g_engagedAtFrame > MaxEngagedFrames)
+	// Drop the throttle after a long engagement and re-check. Not in V5: the host sets the game speed
+	// from what a frame costs with the skip, so drawing every frame again would fall behind at once;
+	// the release test above sees by itself when drawing every frame would fit.
+	if (g_active && !V5::Active && (int)Unsorted::CurrentFrame - g_engagedAtFrame > MaxEngagedFrames)
 	{
 		Debug::Log("[Audit] render re-probe frame=%d after %d frames engaged (process=%dms render=%dus projected=%dms budget=%dms)\n"
 			, (int)Unsorted::CurrentFrame, (int)Unsorted::CurrentFrame - g_engagedAtFrame
@@ -297,6 +304,7 @@ DEFINE_HOOK(0x55D8F2, MainLoop_Render_RenderSkip, 0x5)
 		{
 			const long long us = ((after.QuadPart - before.QuadPart) * 1000000LL) / freq.QuadPart;
 			RenderSkip::NoteRenderCost((int)us);
+			V5::NoteRenderCost((int)us);
 		}
 	}
 

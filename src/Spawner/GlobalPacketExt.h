@@ -49,6 +49,8 @@ enum ExtNetCommandType : int
 	EXT_NET_KICK_COMMIT      = 0xEA, // The game master's decision: the removed player's orders count up to a cutoff frame.
 	EXT_NET_KICK_EVENTS      = 0xEB, // The removed player's orders up to the cutoff, for those who did not get them.
 	EXT_NET_DESYNC_RESUME    = 0xEC, // A player has the decision to continue and resumes; it will no longer leave from the dialog.
+	EXT_NET_V5_LINKS         = 0xED, // A player's measured round trips to the others, for choosing a host-clocked game's host.
+	EXT_NET_V5_PING          = 0xEE, // Host-clocked: a player's ping to the others (Echo 0) and their answer (Echo 1).
 };
 
 #pragma pack(push, 1)
@@ -99,6 +101,30 @@ struct ExtGlobalPacketType
 			char Events[3][111]; // KICK_EVENTS: EventClass copies.
 			char ByVote;         // KICK_REQUEST/PREPARE/COMMIT: the players voted this one out from the wait dialog.
 		} Kick;
+
+		struct
+		{
+			char FromID;   // The house that measured them.
+			char Count;
+			struct
+			{
+				char HouseID;
+				unsigned short RttMs;
+				unsigned short VarMs;
+			} Entries[8];
+			unsigned short LossPermille[8]; // Entries[i]'s inbound loss since the last report, per mille
+			char Pings;    // 1: measured by EXT_NET_V5_PING after the switch (the engine's own acks have stopped)
+		} Links;
+
+		struct
+		{
+			char FromID;         // the pinging house (Echo 0) or the answering one (Echo 1)
+			char ToID;           // Echo 1: the house that pinged
+			char Echo;
+			unsigned int Seq;    // the pinging house's count of pings
+			unsigned int SentMs; // its timeGetTime when it sent the ping
+			short ProcessMs;     // Echo 0: the pinging player's frame cost (MPDEBUG's Process), 0 = not known yet
+		} Ping;
 
 		// Forces the whole struct to the engine's GlobalPacketType size so the
 		// IPX layer treats it identically.

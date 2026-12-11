@@ -19,6 +19,8 @@
 
 #include "NetHack.h"
 #include "Spawner.h"
+#include "V5/V5.h"
+#include "V5/V5Relay.h"
 #include <Replay/ReplaySeek.h>
 #include <Replay/ReplaySystem.h>
 #include <UI/DesyncDialog.h>
@@ -49,8 +51,9 @@ DEFINE_HOOK(0x6BD7C5, WinMain_SpawnerInit, 0x6)
 		}
 
 		{ // NetHack
-			Patch::Apply_CALL(0x7B3D75, NetHack::SendTo);   // UDPInterfaceClass::Message_Handler
-			Patch::Apply_CALL(0x7B3EEC, NetHack::RecvFrom); // UDPInterfaceClass::Message_Handler
+			// V5Relay passes straight through to NetHack outside V5 server games.
+			Patch::Apply_CALL(0x7B3D75, V5Relay::SendTo);   // UDPInterfaceClass::Message_Handler
+			Patch::Apply_CALL(0x7B3EEC, V5Relay::RecvFrom); // UDPInterfaceClass::Message_Handler
 		}
 
 		// Keep the spawner-provided seed instead of generating a new one for campaign/skirmish.
@@ -252,6 +255,7 @@ DEFINE_HOOK(0x48CE8A, SomeFunc_InterceptMainLoop, 0x5)
 	// After loop.
 	if (Spawner::Enabled)
 		Spawner::After_Main_Loop();
+	V5::OnAfterMainLoop();
 
 	return R->Origin() + 0x5;
 }

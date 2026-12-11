@@ -26,6 +26,8 @@
 #include <Ext/Session/Body.h>
 #include <Spawner/GlobalPacketExt.h>
 #include <Spawner/KickAgreement.h>
+#include <Spawner/V5/V5.h>
+#include <Spawner/V5/V5HostClocked.h>
 #include <Utilities/Macro.h>
 #include <Main.h>
 
@@ -167,7 +169,8 @@ DEFINE_HOOK(0x48DAC4, NetworkCallBack_DesyncPacket, 0x5)
 	auto* const packet = reinterpret_cast<ExtGlobalPacketType*>(&SessionClass::GlobalReceivePacket);
 	auto* const address = reinterpret_cast<IPXAddressClass*>(&SessionClass::GlobalReceiveAddress);
 
-	if (DesyncDialog.Handle_Global_Packet(packet, address) || KickAgreement::Handle_Global_Packet(packet, *address))
+	if (DesyncDialog.Handle_Global_Packet(packet, address) || KickAgreement::Handle_Global_Packet(packet, *address)
+		|| V5HostClocked::HandleGlobalPacket(packet, address))
 		return SkipDefaultHandler;
 
 	return 0; // not one of ours: run the engine's Process_Global_Packet
@@ -233,6 +236,14 @@ static __declspec(naked) void Execute_DoList_Skip()
 }
 
 /**
+ *  The engine's own out-of-sync dump (Execute_DoList, when MPDEBUG is on) writes one SYNC file per
+ *  frame slot: 256 files (~180 MB, a freeze of seconds) that differ only in the random number each
+ *  draws. Where this spawner writes the dump itself it writes one; this makes the engine's loop
+ *  (mov edi, 100h at 0x64CC70) run once too, for a desync this file doesn't handle (a V5 game's).
+ */
+DEFINE_PATCH(0x64CC71, 0x01, 0x00, 0x00, 0x00);
+
+/**
  *  Execute_DoList entry: detect desync and, if any, run the dialog. The 4th arg
  *  (skip_crc) is the engine's initial CRC-skip window; respect it so a new game
  *  does not falsely desync. On "continue" let the original run (out-of-sync
@@ -242,6 +253,10 @@ static __declspec(naked) void Execute_DoList_Skip()
 DEFINE_HOOK(0x64C380, Execute_DoList_DesyncDialog, 0xA)
 {
 	GET_STACK(CDTimerClass*, skip_crc, 0x8);
+
+	// A V5 game's FRAMEINFOs carry no CRC; its sequencer compares the players' CRCs itself.
+	if (V5::Running())
+		return 0;
 
 	const bool in_skip_window = skip_crc && skip_crc->GetTimeLeft() != 0;
 

@@ -29,6 +29,8 @@
 #include "PacketRedundancy.h"
 #include "PacketBundling.h"
 #include "PendingSends.h"
+#include "V5/V5.h"
+#include "V5/V5HostClocked.h"
 #include <Replay/ReplaySystem.h>
 #include <Utilities/Debug.h>
 #include <Utilities/DumperTypes.h>
@@ -480,7 +482,45 @@ void Spawner::InitNetwork()
 	if (Tunnel::Port)
 		NetHack::RequirePortMatch = true;
 
-	UDPInterfaceClass::UDPListenPort = Tunnel::Port ? 0 : (u_short)pSpawnerConfig->ListenPort;
+	// Host-clocked V5 keeps the game's own connections (whatever tunnel the game uses) and carries
+	// the V5 traffic on them; a V5 server game replaces them.
+	if (pSpawnerConfig->V5Enabled && pSpawnerConfig->V5HostClocked && !isReplayPlayback)
+	{
+		if (pSpawnerConfig->V5Auto)
+			V5HostClocked::ConfigureAuto();
+		else
+			V5HostClocked::Configure(pSpawnerConfig->V5Host, pSpawnerConfig->V5HostDelayMs);
+		V5HostClocked::HostDelayMs = pSpawnerConfig->V5HostDelayMs;
+		V5HostClocked::TakeoverSilenceMs = pSpawnerConfig->V5TakeoverSilenceMs;
+		V5HostClocked::TakeoverSoloSilenceMs = pSpawnerConfig->V5TakeoverSoloSilenceMs;
+		V5HostClocked::EqualDelay = pSpawnerConfig->V5EqualDelay;
+		V5HostClocked::EqualDelayPercent = std::clamp(pSpawnerConfig->V5EqualDelayPercent, 0, 100);
+		V5::SmoothSwitch = pSpawnerConfig->V5SmoothSwitch;
+		V5::TrimBacklog = pSpawnerConfig->V5TrimBacklog;
+		V5HostClocked::AutoGainPercent = std::clamp(pSpawnerConfig->V5AutoGainPercent, 0, 100);
+		V5HostClocked::PauseWhenUnheard = pSpawnerConfig->V5PauseWhenUnheard;
+		V5HostClocked::MoveHost = pSpawnerConfig->V5MoveHost;
+		V5HostClocked::SequencerReads = pSpawnerConfig->V5SequencerReads;
+	}
+
+	V5::Enabled = !isReplayPlayback && pSpawnerConfig->V5Enabled
+		&& (V5HostClocked::Enabled || (pSpawnerConfig->V5ServerIp[0] && pSpawnerConfig->V5GameId));
+	V5::BufferFrames = std::clamp(pSpawnerConfig->V5BufferFrames, 0, 10);
+	V5::StartFrame = V5HostClocked::Enabled ? std::max(0, pSpawnerConfig->V5StartFrame) : 0;
+	if (V5::Enabled && !V5HostClocked::Enabled)
+	{
+		// V5 owns the lockstep traffic; the engine socket only carries relayed chat, so it
+		// binds an ephemeral port and never talks to a V2/V3 tunnel.
+		Tunnel::Port = 0;
+		strcpy_s(V5::ServerIp, pSpawnerConfig->V5ServerIp);
+		V5::ServerPort = pSpawnerConfig->V5ServerPort;
+		V5::GameId = pSpawnerConfig->V5GameId;
+		V5::Slot = pSpawnerConfig->V5Slot;
+		V5::Token = _strtoui64(pSpawnerConfig->V5Token, nullptr, 16);
+	}
+
+	UDPInterfaceClass::UDPListenPort = (Tunnel::Port || (V5::Enabled && !V5HostClocked::Enabled))
+		? 0 : (u_short)pSpawnerConfig->ListenPort;
 
 	UDPInterfaceClass::Instance = GameCreate<UDPInterfaceClass>();
 	UDPInterfaceClass::Instance->Init();
@@ -561,7 +601,15 @@ void Spawner::InitNetwork()
 		Game::EnableMPSyncDebug = false;
 	}
 
+	// A game that starts in the lockstep takes these at the switch instead.
+	if (V5::Enabled && V5::StartFrame <= 0 && !V5HostClocked::Auto)
+		V5::ApplyEngineSettings();
+
 	Game::Network::Init();
+
+	// An automatic game starts V5 when the game master decides to switch.
+	if (V5::Enabled && !V5HostClocked::Auto)
+		V5::Init();
 }
 
 /**

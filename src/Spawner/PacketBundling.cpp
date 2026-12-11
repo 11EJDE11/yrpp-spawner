@@ -19,6 +19,7 @@
 
 #include "PacketBundling.h"
 #include "NetHack.h"
+#include "V5/V5HostClocked.h"
 
 #include <ConnectionClass.h>
 #include <Unsorted.h>
@@ -402,6 +403,12 @@ int PacketBundling::Receive(int sockfd, const char* datagram, int datagramLen, i
 
 	if (ValidPeer(peerIndex) && size > 0)
 		g_lastReceived[peerIndex] = GetTickCount();
+	// A host-clocked game's V5 traffic shares the connection; it isn't the engine's.
+	if (peerIndex >= 0 && V5HostClocked::Divert(peerIndex, datagram, datagramLen))
+	{
+		++V5HostClocked::Diverted;
+		return -1;
+	}
 
 	uint32_t magic = 0;
 	if (size >= BundleHeaderBytes)

@@ -54,6 +54,9 @@ public:
 	// Feeds one received unreliable packet id; a gap raises that peer's loss gauge.
 	static void NoteInboundPacket(const ConnectionClass* connection, int packetId);
 	static int LossGauge(int peer);
+	// Unreliable packets from this connection's peer that arrived, and those that never did (every
+	// copy lost), since the game began. False for a shared channel.
+	static bool InboundCounts(const ConnectionClass* connection, int& received, int& missed);
 	// Duplicate datagrams sent to this peer.
 	static int Duplicates(int peer);
 

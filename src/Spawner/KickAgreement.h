@@ -55,6 +55,14 @@ namespace KickAgreement
 	// Forgets everything: after a save is loaded mid-game, the frames it knows are of another timeline.
 	void Reset();
 
+	// This player's game has crashed (the top-level exception handler): ask for this player's removal
+	// now, so the others don't wait out the timeout for a game that will never send again.
+	void On_Crash();
+
+	// This player is leaving from the wait for players (Quit, or the wait gave up): it sent nothing, so the
+	// others waited out a whole timeout more for it. Asks for this player's removal now, as On_Crash does.
+	void On_Leave(int retcode);
+
 	// The wait dialog's kick votes (Wait_For_Players, 0x649148). Returns false when the engine should count
 	// them itself (two players), true when a player voted out is removed by agreement here instead.
 	bool Handle_Votes();
