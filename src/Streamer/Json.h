@@ -19,7 +19,9 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -180,7 +182,7 @@ namespace Streamer
 		}
 	};
 
-	// The few things read from what an overlay sends: flat objects of strings and booleans.
+	// The few things read from what an overlay sends: flat objects of strings, booleans and numbers.
 	inline bool JsonFind(const std::string& text, const char* key, size_t& valueAt)
 	{
 		const std::string quoted = std::string("\"") + key + "\"";
@@ -234,6 +236,21 @@ namespace Streamer
 		else
 			return false;
 
+		return true;
+	}
+
+	inline bool JsonNumber(const std::string& text, const char* key, double& out)
+	{
+		size_t p;
+		if (!JsonFind(text, key, p) || p >= text.size())
+			return false;
+
+		char* end = nullptr;
+		const double value = std::strtod(text.c_str() + p, &end);
+		if (end == text.c_str() + p || !std::isfinite(value))
+			return false;
+
+		out = value;
 		return true;
 	}
 }

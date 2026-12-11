@@ -42,9 +42,15 @@
 //   {"type":"subscribe", "events": true}
 //                      events from then on, as they happen, a frame's at a time: kills,
 //                      superweapons fired, players defeated, and the game's end. False to stop.
-//   {"type":"hide", "sidebar": true, "bottomBar": true, "superWeaponTimers": true}
-//                      any of them, true or false: hides those parts of the screen the overlay
-//                      replaces, for observers (not remembered).
+//   {"type":"hide", "sidebar": true, "bottomBar": true, "superWeaponTimers": true,
+//    "keepTop": 0.04, "keepRight": 0.16, "keepBottom": 0}
+//                      any of them: the parts of the screen the overlay replaces, hidden while it is
+//                      connected (the sidebar and bottom bar for observers), and with the sidebar
+//                      hidden, edges of the screen kept free for the overlay - a share of the
+//                      screen's height or width, up to 0.4: the battlefield is drawn in the rest and
+//                      the edges are black. Each overlay's request lasts until it changes it or
+//                      disconnects; with several, a part is hidden if any asks, and an edge kept as
+//                      far as the furthest asks. The streamer's hotkeys can still show a part.
 // The state also says what is on the screen: "screen" is "game", "menu" (an in-game dialog open - the
 // game goes on behind it) or "paused" (replay playback paused), and "over" is true once one side is
 // left. When the game ends the feed sends, unasked, {"type":"screen", "screen": "score"} - the score
@@ -86,7 +92,9 @@
 #include <UnitTypeClass.h>
 #include <Unsorted.h>
 
+#include <algorithm>
 #include <chrono>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -682,6 +690,25 @@ namespace StreamerFeed
 
 		std::set<int> DetailSubscribers; // overlays that asked for the state's lists by type
 
+		// What each overlay asked to have hidden and kept free; the screen does what all ask.
+		std::map<int, HideInterface::OverlayRequest> HideRequests;
+
+		void ApplyHideRequests()
+		{
+			HideInterface::OverlayRequest all;
+			for (const auto& [client, request] : HideRequests)
+			{
+				for (int i = 0; i < 3; ++i)
+					all.Hide[i] = all.Hide[i] || request.Hide[i];
+
+				all.Top = std::max(all.Top, request.Top);
+				all.Right = std::max(all.Right, request.Right);
+				all.Bottom = std::max(all.Bottom, request.Bottom);
+			}
+
+			HideInterface::SetOverlayRequest(all);
+		}
+
 		void HandleMessage(const StreamerServer::Message& message)
 		{
 			std::string type;
@@ -716,13 +743,27 @@ namespace StreamerFeed
 			else if (type == "hide")
 			{
 				using HideInterface::Part;
-				bool hidden;
-				if (Streamer::JsonBool(message.Text, "sidebar", hidden))
-					HideInterface::SetHidden(Part::Sidebar, hidden, false);
-				if (Streamer::JsonBool(message.Text, "bottomBar", hidden))
-					HideInterface::SetHidden(Part::BottomBar, hidden, false);
-				if (Streamer::JsonBool(message.Text, "superWeaponTimers", hidden))
-					HideInterface::SetHidden(Part::Timers, hidden, false);
+				auto& request = HideRequests[message.Client];
+				auto hide = [&](const char* key, Part part)
+				{
+					bool hidden;
+					if (Streamer::JsonBool(message.Text, key, hidden))
+						request.Hide[static_cast<int>(part)] = hidden;
+				};
+				auto keep = [&](const char* key, double& share)
+				{
+					double value;
+					if (Streamer::JsonNumber(message.Text, key, value))
+						share = std::clamp(value, 0.0, 0.4);
+				};
+
+				hide("sidebar", Part::Sidebar);
+				hide("bottomBar", Part::BottomBar);
+				hide("superWeaponTimers", Part::Timers);
+				keep("keepTop", request.Top);
+				keep("keepRight", request.Right);
+				keep("keepBottom", request.Bottom);
+				ApplyHideRequests();
 			}
 		}
 	}
@@ -753,6 +794,8 @@ namespace StreamerFeed
 		{
 			Subscribers.erase(client);
 			DetailSubscribers.erase(client);
+			if (HideRequests.erase(client))
+				ApplyHideRequests();
 		}
 
 		for (const auto& message : StreamerServer::TakeMessages())

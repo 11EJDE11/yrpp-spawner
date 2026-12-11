@@ -30,6 +30,10 @@
 // The engine turns the sidebar back on every frame (SidebarClass::AI) and on loads; while it is
 // hidden, that is refused. Whatever else the engine changes - a load making the surfaces afresh -
 // is put right on the next frame drawn.
+//
+// With the sidebar hidden, a streamer's overlay can have edges of the screen kept free: the view is
+// then that much smaller (the composite stays the screen's width, so all of it is blitted), the
+// message list moves with the view, and the edges are filled black once the frame is drawn.
 
 #include "HideInterface.h"
 #include "GameView.h"
@@ -52,6 +56,9 @@
 
 #include <Windows.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace HideInterface
 {
 	namespace
@@ -66,13 +73,28 @@ namespace HideInterface
 		constexpr const char* OptionsSection = "Options";
 		constexpr const char* Keys[] = { "ObserverHideSidebar", "ObserverHideBottomBar", "HideSuperWeaponTimers" };
 
-		bool Hidden[3] {};
+		bool Hidden[3] {};       // the streamer's own setting
+		bool ShownByHand[3] {};  // shown by the hotkey although an overlay hides it
+		OverlayRequest Overlay;  // what the overlays ask for
 		bool Loaded = false;
+
+		// The edges of the screen kept free, in pixels.
+		struct Edges
+		{
+			int Top = 0, Right = 0, Bottom = 0;
+			bool operator==(const Edges& other) const
+			{
+				return Top == other.Top && Right == other.Right && Bottom == other.Bottom;
+			}
+			bool operator!=(const Edges& other) const { return !(*this == other); }
+			bool Any() const { return Top || Right || Bottom; }
+		};
 
 		Layout Applied = Layout::Normal; // the layout the screen has
 		bool Dirty = false;              // the engine changed something: lay the screen out again
 		bool Applying = false;           // our own calls into the engine
 		bool BarButtonsRemoved = false;  // the bottom bar's buttons taken off while the sidebar's stay
+		Edges AppliedEdges;              // the edges kept free in the layout the screen has
 
 		void Load()
 		{
@@ -102,13 +124,32 @@ namespace HideInterface
 			if (!GameView::IsObserving())
 				return Layout::Normal;
 
-			if (Hidden[static_cast<int>(Part::Sidebar)])
+			if (IsHidden(Part::Sidebar))
 				return Layout::NoSidebar;
 
-			if (Hidden[static_cast<int>(Part::BottomBar)])
+			if (IsHidden(Part::BottomBar))
 				return Layout::NoBottomBar;
 
 			return Layout::Normal;
+		}
+
+		// The edges the overlays want kept free, for a layout.
+		Edges WantedEdges(Layout layout)
+		{
+			if (layout != Layout::NoSidebar)
+				return {};
+
+			const auto& window = DSurface::WindowBounds;
+			auto pixels = [](double share, int size)
+			{
+				return static_cast<int>(std::lround(std::clamp(share, 0.0, 0.4) * size));
+			};
+
+			Edges edges;
+			edges.Top = pixels(Overlay.Top, window.Height);
+			edges.Bottom = pixels(Overlay.Bottom, window.Height);
+			edges.Right = pixels(Overlay.Right, window.Width);
+			return edges;
 		}
 
 		bool ActivateTabs(int control)
@@ -164,6 +205,27 @@ namespace HideInterface
 				pToolTips->Add(tip);
 			}
 
+			// The messages at the view's top left, as Set_View_Dimensions puts them (MessageListClass::
+			// Init at the view's X + 3 and Y); those showing, and a message being typed, move with them.
+			auto& messages = MessageListClass::Instance;
+			const int dx = view.X + 3 - messages.MessagePos.X;
+			const int dy = view.Y - messages.MessagePos.Y;
+			if (dx || dy)
+			{
+				messages.MessagePos.X += dx;
+				messages.MessagePos.Y += dy;
+				messages.EditPos.X += dx;
+				messages.EditPos.Y += dy;
+				for (GadgetClass* pLabel = reinterpret_cast<GadgetClass*>(messages.MessageList); pLabel; pLabel = pLabel->GetNext())
+					pLabel->X += dx;
+				if (auto const pEdit = reinterpret_cast<GadgetClass*>(messages.EditLabel))
+				{
+					pEdit->X += dx;
+					pEdit->Y += dy;
+				}
+				messages.ComputeY();
+			}
+
 			MessageListClass::Instance.SetWidth(view.Width);
 		}
 
@@ -181,13 +243,17 @@ namespace HideInterface
 			if (layout != Layout::Normal)
 				view.Height = window.Height - view.Y;
 
+			const auto edges = WantedEdges(layout);
 			if (layout == Layout::NoSidebar)
 			{
 				view.X = 0;
-				view.Width = window.Width;
+				view.Width = window.Width - edges.Right;
+				view.Y = std::max(view.Y, edges.Top);
+				view.Height = window.Height - edges.Bottom - view.Y;
 			}
 
-			const int width = view.X + view.Width;
+			// Without the sidebar the composite is the whole screen, edges kept free included.
+			const int width = layout == Layout::NoSidebar ? window.Width : view.X + view.Width;
 			if (DSurface::Composite->GetWidth() != width)
 			{
 				ReplaceSurface(DSurface::Composite, width, window.Height);
@@ -219,6 +285,7 @@ namespace HideInterface
 			*reinterpret_cast<bool*>(0xB0B518) = true; // SidebarBlitRequested_FullRedraw
 
 			Applied = layout;
+			AppliedEdges = edges;
 			Dirty = false;
 			Applying = false;
 		}
@@ -229,7 +296,8 @@ namespace HideInterface
 	bool IsHidden(Part part)
 	{
 		Load();
-		return Hidden[static_cast<int>(part)];
+		const int i = static_cast<int>(part);
+		return (Hidden[i] || Overlay.Hide[i]) && !ShownByHand[i];
 	}
 
 	void SetHidden(Part part, bool hidden, bool remember)
@@ -251,7 +319,34 @@ namespace HideInterface
 			return;
 		}
 
-		SetHidden(part, !IsHidden(part), true);
+		const int i = static_cast<int>(part);
+		if (IsHidden(part))
+		{
+			if (Hidden[i])
+				SetHidden(part, false, true);
+			if (Overlay.Hide[i])
+				ShownByHand[i] = true;
+		}
+		else if (ShownByHand[i])
+		{
+			ShownByHand[i] = false; // back to what the overlay asks
+		}
+		else
+		{
+			SetHidden(part, true, true);
+		}
+	}
+
+	void SetOverlayRequest(const OverlayRequest& request)
+	{
+		for (int i = 0; i < 3; ++i)
+		{
+			// Asked afresh, or no longer asked: the hotkey's showing it is over.
+			if (request.Hide[i] != Overlay.Hide[i])
+				ShownByHand[i] = false;
+		}
+
+		Overlay = request;
 	}
 }
 
@@ -263,8 +358,34 @@ DEFINE_HOOK(0x4F4480, GScreenClass_Render_HideInterface, 0x8)
 	if (TacticalClass::Instance && DSurface::Composite)
 	{
 		const auto wanted = Wanted();
-		if (wanted != Applied || (Dirty && wanted != Layout::Normal))
+		if (wanted != Applied || (Dirty && wanted != Layout::Normal) || WantedEdges(wanted) != AppliedEdges)
 			Apply(wanted);
+	}
+
+	return 0;
+}
+
+// GScreenClass::Render, once the frame is drawn and before the cursor: the edges kept free are black
+// - whatever was drawn there, tooltips and the debug panel included.
+DEFINE_HOOK(0x4F4583, GScreenClass_Render_KeptFree, 0x6)
+{
+	auto const pComposite = DSurface::Composite;
+	if (Applied != Layout::NoSidebar || !AppliedEdges.Any() || !pComposite)
+		return 0;
+
+	const auto& view = DSurface::ViewBounds;
+	const int width = pComposite->GetWidth();
+	const int height = pComposite->GetHeight();
+	RectangleStruct rects[] = {
+		{ 0, 0, width, view.Y },                                                   // top
+		{ 0, view.Y + view.Height, width, height - view.Y - view.Height },         // bottom
+		{ view.X + view.Width, view.Y, width - view.X - view.Width, view.Height },  // right
+	};
+
+	for (auto& rect : rects)
+	{
+		if (rect.Width > 0 && rect.Height > 0)
+			pComposite->FillRect(&rect, 0);
 	}
 
 	return 0;
