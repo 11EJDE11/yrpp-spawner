@@ -18,6 +18,7 @@
 */
 
 #include <Utilities/Macro.h>
+#include <EventClass.h>
 #include <ProgressScreenClass.h>
 #include <HouseClass.h>
 #include <SessionClass.h>
@@ -105,19 +106,17 @@ DEFINE_HOOK(0x4F4B8E, GScreenClass_DoBlit_SkipUncapturedCursorWait, 0x8)
 // the ones before unreliably, so a 99% one that arrives after the 100% (reordered on the way) set the
 // player back to 99% for good: the loading screen waited for it until it timed out and dropped that
 // player, who had gone on into the game with everyone else - a game that split at frame 0.
-// 0x48DAA3 is `fild GPacket.Chat_ID` (6 bytes, absolute) in Network_Call_Back's NET_PROGRESS_REPORT
-// case; ESI is the sender's index in Players, as ProgressScreenClass::Init (0x642A60) zeroes them.
-// The scale at +0x48 is a double (0x643C98 loads it with fld qword), not the int YRpp declares.
+// 0x48DAA3 is in Network_Call_Back's NET_PROGRESS_REPORT case, where it loads the reported percent;
+// ESI is the sender's index in Players, as ProgressScreenClass::Init (0x642A60) zeroes them.
 DEFINE_HOOK(0x48DAA3, NetworkCallBack_ProgressNeverBack, 0x6)
 {
 	enum { Skip = 0x48DAD3 };
 
 	GET(int, index, ESI);
-	const int percent = static_cast<int>(SessionClass::GlobalReceivePacket.Chat.ID);
+	const int percent = SessionClass::GlobalReceivePacket.Progress.Percent;
+	const auto progressScreen = &ProgressScreenClass::Instance;
 
-	auto& screen = ProgressScreenClass::Instance;
-	const double scale = *reinterpret_cast<const double*>(reinterpret_cast<const char*>(&screen) + 0x48);
-	if (index >= 0 && index < 8 && scale * 0.01 * percent < screen.PlayerProgresses[index])
+	if (index >= 0 && index < 8 && progressScreen->MainProgress * 0.01 * percent < progressScreen->PlayerProgresses[index])
 		return Skip;
 
 	return 0;
@@ -158,4 +157,16 @@ DEFINE_HOOK(0x64ADAB, KickVoteReceived_NameLocalTarget, 0x7)
 		R->EAX(players[0]->Name);
 
 	return 0;
+}
+
+// Skip Empty events before Ares can turn type 0 into index -1 and crash
+// by jumping through an entry outside the event dispatch table.
+DEFINE_HOOK(0x4C6CC8, EventClass_Execute_SkipEmpty, 0x5)
+{
+	enum { Continue = 0x0, FinishEvent = 0x4C8109 };
+	GET(const EventClass*, pEvent, ESI);
+
+	return pEvent->Type == EventType::Empty
+		? FinishEvent
+		: Continue;
 }

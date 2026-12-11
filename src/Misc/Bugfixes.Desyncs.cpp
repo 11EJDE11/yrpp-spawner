@@ -454,16 +454,13 @@ DEFINE_PATCH(0x647849,
 // ============================================================
 // MegaMission compression drops Follow and PlanningState
 // ============================================================
-// Add_Compressed_Events (0x64B660) sends a MEGAMISSION that matches the previous one as just its
-// Whom, and receivers (0x64BDD0) copy the rest from the first event of the run. The match compares
-// Mission, Target and Destination only (0x64B73F-0x64B798): the check comes from Tiberian Sun,
-// whose MegaMission had no other fields, and RA2 added Follow and PlanningState for planning mode
-// without extending it. The sender executes its own full event, so a planned order sent right after
-// an ordinary one to the same place reaches everyone else as an ordinary order (or the other way
-// round). The planned route then differs between players, and they desync when the unit follows
-// it. Start a new run when Follow or PlanningState differ as well.
-// Only the sending side changes, and receivers already decode a new run, so this works with
-// players on older builds and doesn't change replays.
+// Add_Compressed_Events (0x64B660) sends a MegaMission that matches the previous one as just its
+// Whom, and receivers copy the rest from the previous event. The match only checks Mission, Target
+// and Destination, so Follow and PlanningState are copied too, while the sender executes its own
+// full event. A planned order sent right after an ordinary one to the same cell then reaches the
+// other players as an ordinary order, and they desync when the unit follows its route.
+// Start a new run when Follow or PlanningState differ too. Only the sender changes, so older
+// builds still read it.
 DEFINE_HOOK(0x64B79E, Add_Compressed_Events_CompareMegaMissionFollow, 0x5)
 {
 	enum { NewRun = 0x64B856 };
