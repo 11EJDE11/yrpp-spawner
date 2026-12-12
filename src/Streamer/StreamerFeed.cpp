@@ -307,7 +307,6 @@ namespace StreamerFeed
 				json.Value("bridgeDestroy", pConfig->BridgeDestroy);
 				json.Value("multiEngineer", pConfig->MultiEngineer);
 				json.Value("buildOffAlly", pConfig->BuildOffAlly);
-				json.Value("fogOfWar", pConfig->FogOfWar);
 				json.Value("ra2Mode", pConfig->Ra2Mode);
 				json.EndObject();
 			}
