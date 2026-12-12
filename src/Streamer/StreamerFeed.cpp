@@ -84,11 +84,13 @@
 #include <FileSystem.h>
 #include <HouseClass.h>
 #include <HouseTypeClass.h>
+#include <ScenarioClass.h>
 #include <InfantryTypeClass.h>
 #include <SuperClass.h>
 #include <SuperWeaponTypeClass.h>
 #include <TechnoClass.h>
 #include <TechnoTypeClass.h>
+#include <Timer.h>
 #include <UnitTypeClass.h>
 #include <Unsorted.h>
 
@@ -368,6 +370,22 @@ namespace StreamerFeed
 			return signature;
 		}
 
+		// Seconds since the game started. In a game, real time: the scenario's elapsed timer runs on the
+		// system timer (timeGetTime() / 16, so a tick is 16 ms), while frames / fps runs as fast or slow as
+		// the game manages against its speed setting. A replay plays back at any speed: its game time.
+		double ElapsedSeconds(int frame, int fps)
+		{
+			if (ReplaySystem::IsPlaybackRequested())
+				return static_cast<double>(frame) / fps;
+
+			const auto& timer = ScenarioClass::Instance->ElapsedTimer;
+			int ticks = timer.TimeLeft;
+			if (timer.StartTime != -1)
+				ticks += static_cast<int>(SystemTimer::GetTime()) - timer.StartTime;
+
+			return std::max(ticks, 0) * 16 / 1000.0;
+		}
+
 		void Supers(JsonWriter& json, const PlayerInfo& player)
 		{
 			json.BeginArray("superWeapons");
@@ -396,7 +414,7 @@ namespace StreamerFeed
 			json.Value("matchVersion", MatchVersion);
 			json.Value("frame", frame);
 			json.Value("fps", fps);
-			json.Value("seconds", static_cast<double>(frame) / fps);
+			json.Value("seconds", ElapsedSeconds(frame, fps));
 			json.Value("screen", Unsorted::WSDialogCount > 0 ? "menu"
 				: ReplaySystem::Controls::IsPlaybackPaused() ? "paused" : "game");
 			// Over once those left are all on one side.
