@@ -46,7 +46,7 @@ namespace Commands
 			virtual const wchar_t* GetUIDescription() const override
 			{
 				return StringTable::TryFetchString("TXT_TOGGLE_SIDEBAR_DESC",
-					L"Observers: hides the sidebar and the bottom bar, giving the battlefield the whole screen.");
+					L"Hides the sidebar and the bottom bar.");
 			}
 
 			virtual void Execute(WWKey) const override { HideInterface::Toggle(HideInterface::Part::Sidebar); }
@@ -65,7 +65,7 @@ namespace Commands
 			virtual const wchar_t* GetUIDescription() const override
 			{
 				return StringTable::TryFetchString("TXT_TOGGLE_BOTTOM_BAR_DESC",
-					L"Observers: hides the bar of commands along the bottom of the screen.");
+					L"Hides the bottom command bar.");
 			}
 
 			virtual void Execute(WWKey) const override { HideInterface::Toggle(HideInterface::Part::BottomBar); }
@@ -84,7 +84,7 @@ namespace Commands
 			virtual const wchar_t* GetUIDescription() const override
 			{
 				return StringTable::TryFetchString("TXT_TOGGLE_SW_TIMERS_DESC",
-					L"Hides the superweapon timers at the bottom right of the battlefield.");
+					L"Hides the superweapon timers at the bottom right.");
 			}
 
 			virtual void Execute(WWKey) const override { HideInterface::Toggle(HideInterface::Part::Timers); }
