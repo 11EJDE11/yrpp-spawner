@@ -138,6 +138,7 @@ namespace StreamerServer
 			DWORD ConnectedAt;
 			DWORD WindowStart; // the second its messages are counted in
 			int WindowCount;
+			std::string Origin; // the page's origin, if it sent an allowed one, for the CORS header
 		};
 
 		struct Outgoing
@@ -195,11 +196,12 @@ namespace StreamerServer
 			return frame;
 		}
 
-		std::string HttpResponse(const char* status, const char* type, const std::string& body)
+		std::string HttpResponse(const char* status, const char* type, const std::string& body, const std::string& origin = {})
 		{
 			std::string out = std::string("HTTP/1.1 ") + status + "\r\n";
 			out += std::string("Content-Type: ") + type + "\r\n";
-			out += "Access-Control-Allow-Origin: *\r\n";
+			if (!origin.empty())
+				out += "Access-Control-Allow-Origin: " + origin + "\r\n";
 			out += "Cache-Control: no-store\r\n";
 			out += "Connection: close\r\n";
 			out += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
@@ -226,6 +228,8 @@ namespace StreamerServer
 			}
 
 			std::string key;
+			std::string origin;
+			std::string host;
 			bool upgrade = false;
 			size_t at = lineEnd;
 			while (at != std::string::npos && at + 2 < request.size())
@@ -243,10 +247,31 @@ namespace StreamerServer
 						upgrade = true;
 					else if (name == "sec-websocket-key")
 						key = value;
+					else if (name == "origin")
+						origin = Lower(value);
+					else if (name == "host")
+						host = Lower(value);
 				}
 
 				at = next;
 			}
+
+			// Any web page can reach 127.0.0.1, so only the overlay's own pages are answered: those opened from
+			// a file (origin "null"), OBS's "Local file" pages, and programs that send no origin. A site that
+			// points its own name at 127.0.0.1 sends no origin for its own requests, so the host must be this
+			// computer's address too.
+			const std::string hostName = host.substr(0, host.rfind(':') == std::string::npos ? std::string::npos : host.rfind(':'));
+			const bool allowedOrigin = origin.empty() || origin == "null" || origin == "file://" || origin == "http://absolute";
+			const bool allowedHost = host.empty() || hostName == "127.0.0.1" || hostName == "localhost";
+			if (!allowedOrigin || !allowedHost)
+			{
+				Debug::Log("[Streamer] refused a request from origin \"%s\", host \"%s\"\n", origin.c_str(), host.c_str());
+				client.Out += HttpResponse("403 Forbidden", "text/plain", "Only the overlay's own pages may use the feed\n");
+				client.Closing = true;
+				return;
+			}
+
+			client.Origin = origin;
 
 			if (upgrade && !key.empty())
 			{
@@ -276,7 +301,7 @@ namespace StreamerServer
 
 				if (!valid)
 				{
-					client.Out += HttpResponse("404 Not Found", "text/plain", "Not found\n");
+					client.Out += HttpResponse("404 Not Found", "text/plain", "Not found\n", client.Origin);
 					client.Closing = true;
 					return;
 				}
@@ -290,7 +315,7 @@ namespace StreamerServer
 
 				if (full)
 				{
-					client.Out += HttpResponse("404 Not Found", "text/plain", "Not found\n");
+					client.Out += HttpResponse("404 Not Found", "text/plain", "Not found\n", client.Origin);
 					client.Closing = true;
 					return;
 				}
@@ -317,9 +342,9 @@ namespace StreamerServer
 
 			if (kind.empty())
 				client.Out += HttpResponse("200 OK", "text/plain; charset=utf-8",
-					"CnCNet streamer feed. Connect a WebSocket to this address, or GET /match, /state or /state/full.\n");
+					"CnCNet streamer feed. Connect a WebSocket to this address, or GET /match, /state or /state/full.\n", client.Origin);
 			else
-				client.Out += HttpResponse("404 Not Found", "text/plain", "Not found\n");
+				client.Out += HttpResponse("404 Not Found", "text/plain", "Not found\n", client.Origin);
 
 			client.Closing = true;
 		}
@@ -470,7 +495,7 @@ namespace StreamerServer
 							BOOL noDelay = TRUE;
 							setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
 							const DWORD now = GetTickCount();
-							clients.push_back({ nextId++, socket, {}, {}, {}, false, false, {}, {}, 0, 0, now, now, 0 });
+							clients.push_back({ nextId++, socket, {}, {}, {}, false, false, {}, {}, 0, 0, now, now, 0, {} });
 						}
 					}
 				}
@@ -541,8 +566,8 @@ namespace StreamerServer
 					if (made)
 					{
 						client.Out += png.empty()
-							? HttpResponse("404 Not Found", "text/plain", "No such cameo\n")
-							: HttpResponse("200 OK", "image/png", png);
+							? HttpResponse("404 Not Found", "text/plain", "No such cameo\n", client.Origin)
+							: HttpResponse("200 OK", "image/png", png, client.Origin);
 					}
 					else if (GetTickCount() - client.WaitingSince < CameoWaitMs)
 					{
@@ -550,7 +575,7 @@ namespace StreamerServer
 					}
 					else
 					{
-						client.Out += HttpResponse("503 Service Unavailable", "text/plain", "The game is not running\n");
+						client.Out += HttpResponse("503 Service Unavailable", "text/plain", "The game is not running\n", client.Origin);
 					}
 
 					client.WaitingCameo.clear();
@@ -574,11 +599,11 @@ namespace StreamerServer
 					LeaveCriticalSection(&Lock);
 
 					if (answered)
-						client.Out += HttpResponse("200 OK", "application/json; charset=utf-8", body);
+						client.Out += HttpResponse("200 OK", "application/json; charset=utf-8", body, client.Origin);
 					else if (GetTickCount() - client.WaitingSince < CameoWaitMs)
 						continue;
 					else
-						client.Out += HttpResponse("503 Service Unavailable", "text/plain", "The game is not running\n");
+						client.Out += HttpResponse("503 Service Unavailable", "text/plain", "The game is not running\n", client.Origin);
 
 					client.WaitingData.clear();
 					client.Closing = true;
