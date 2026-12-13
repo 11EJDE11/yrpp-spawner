@@ -17,7 +17,6 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <Main.h>
 #include <Spawner/Spawner.h>
 #include <Utilities/Macro.h>
 #include <HouseClass.h>
@@ -61,13 +60,20 @@ DEFINE_HOOK(0x4E20BA, GameControlsDialog__Init_SetGameSpeedAvailability, 0x5)
 	return 0;
 }
 
-// Preserve user-selected Campaign game speed when resuming/loading if SpeedControl is enabled.
+// SessionClass::Resume (0x69BAB0) runs when a game starts, after loading and after the in-game menu.
+// For a campaign it resets the speed to 30 FPS; Phobos replaces that value with its
+// CampaignDefaultGameSpeed at 0x69BAE7. With speed control on (always, for a campaign the spawner
+// starts), keep the player's speed instead: the one the client sent in spawn.ini, restored from the
+// save, or set with the slider.
 DEFINE_HOOK(0x69BAE2, SessionClass_Resume_PreserveCampaignGameSpeed, 0x5)
 {
-	enum { SkipDefaultSpeedReset = 0x69BAF1 };
+	enum { ResetSpeed = 0x69BAE7, SkipSpeedReset = 0x69BAF1 };
 
-	if (Spawner::Enabled && SessionClass::IsCampaign() && Main::GetConfig()->SpeedControl)
-		return SkipDefaultSpeedReset;
+	if (!SessionClass::IsCampaign())
+		return SkipSpeedReset;
 
-	return 0;
+	if (Game::SpeedControl)
+		return SkipSpeedReset;
+
+	return ResetSpeed;
 }

@@ -21,6 +21,7 @@
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 #include <Spawner/Spawner.h>
+#include <Replay/ReplaySystem.h>
 
 #include <GameModeOptionsClass.h>
 #include <GameOptionsClass.h>
@@ -360,15 +361,19 @@ DEFINE_HOOK(0x67E4DC, LoadGame_AdditionalInfoForClient, 0x7)
 
 DEFINE_HOOK(0x67E6DA, LoadGame_AfterInit_RestoreGameSpeed, 0x6)
 {
-	if (!Spawner::Enabled)
+	// Replay keyframes are saves too; playback sets its own speed.
+	if (!Spawner::Enabled || ReplaySystem::IsPlaybackRequested())
+	{
+		SavedGames::LoadedGameSpeed.reset();
 		return 0;
+	}
 
 	if (SavedGames::LoadedGameSpeed.has_value())
 	{
 		const int speed = *SavedGames::LoadedGameSpeed;
 		SavedGames::LoadedGameSpeed.reset();
 
-		if (SessionClass::IsSkirmish() || (SessionClass::IsCampaign() && Main::GetConfig()->SpeedControl))
+		if (SessionClass::IsSkirmish() || (SessionClass::IsCampaign() && Game::SpeedControl))
 		{
 			GameOptionsClass::Instance.GameSpeed = speed;
 			GameModeOptionsClass::Instance.GameSpeed = speed;

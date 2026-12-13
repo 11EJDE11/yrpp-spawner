@@ -348,6 +348,12 @@ bool Spawner::StartScenario(const char* pScenarioName)
 	{
 		pGameModeOptions->Crates = true;
 
+		// The client's campaign window picks the speed (GameSpeed in spawn.ini), so keep it: without
+		// SpeedControl, Main_Loop resets a campaign to 30 FPS every frame and SessionClass::Resume on
+		// every start, load and return from the menu. Playback sets its own speed.
+		if (!ReplaySystem::IsPlaybackRequested())
+			Game::SpeedControl = true;
+
 		if (Config->LoadSaveGame)
 			return Spawner::LoadSavedGame(Config->SaveGameName);
 
