@@ -146,6 +146,7 @@
     <ClCompile Include="$(ThisDir)\src\Spawner\PacketBundling.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\PendingSends.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\ProductionQueue.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Spawner\PlacementCheck.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\RenderSkip.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\ProtocolZero.cpp" />
     <ClCompile Include="$(ThisDir)\src\Spawner\ProtocolZero.Hook.cpp" />
