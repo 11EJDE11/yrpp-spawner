@@ -254,14 +254,33 @@ namespace ObserverZoom
 
 #pragma region State
 
+		// Our surfaces are kept from one zoom to the next and only ever made larger. Making them anew
+		// on every resize took 5-40 ms at 1080p, on top of the full redraw a new size needs anyway.
+		void ReleaseSurfaces()
+		{
+			GameView::DestroySurface(ZoomComposite);
+			GameView::DestroySurface(ZoomTile);
+		}
+
+		void EnsureSurfaces(int width, int height)
+		{
+			if (ZoomComposite && ZoomTile && ZoomComposite->Width >= width && ZoomComposite->Height >= height)
+				return;
+
+			if (ZoomComposite)
+			{
+				width = std::max(width, ZoomComposite->Width);
+				height = std::max(height, ZoomComposite->Height);
+			}
+
+			ReleaseSurfaces();
+			ZoomComposite = GameView::CreateSurface(width, height);
+			ZoomTile = GameView::CreateSurface(width, height);
+		}
+
 		void Deactivate()
 		{
-			if (Active)
-			{
-				GameView::DestroySurface(ZoomComposite);
-				GameView::DestroySurface(ZoomTile);
-				Active = false;
-			}
+			Active = false;
 
 			if (Applied)
 			{
@@ -287,10 +306,7 @@ namespace ObserverZoom
 
 			if (resized)
 			{
-				GameView::DestroySurface(ZoomComposite);
-				GameView::DestroySurface(ZoomTile);
-				ZoomComposite = GameView::CreateSurface(view.X + view.Width, view.Y + view.Height);
-				ZoomTile = GameView::CreateSurface(view.X + view.Width, view.Y + view.Height);
+				EnsureSurfaces(view.X + view.Width, view.Y + view.Height);
 				Active = true;
 			}
 
@@ -988,6 +1004,7 @@ namespace ObserverZoom
 	void ScreenChanging()
 	{
 		Deactivate();
+		ReleaseSurfaces();
 		ForceFullDraw = true;
 	}
 
@@ -1003,6 +1020,7 @@ namespace ObserverZoom
 		Guard::SlowNow = false;
 		Guard::HaveRoom = false;
 		Deactivate();
+		ReleaseSurfaces();
 		HaveTick = false;
 	}
 }
