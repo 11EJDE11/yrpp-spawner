@@ -34,8 +34,8 @@
 // shown is cut from it - so a zoom resizes what is drawn once at its start or its end, not on every
 // frame of it.
 //
-// Zooming out draws more, so a guard watches the frame time and backs the zoom off before the game
-// would drop below 60 frames a second.
+// Zooming out draws more, so a guard watches the frame time and backs the zoom off while the game
+// has less than a 65 frames a second budget: room to spare above the 60 it runs at.
 
 #include "Observers.Zoom.h"
 #include "GameView.h"
@@ -113,19 +113,20 @@ namespace ObserverZoom
 
 		// The frame time guard. Main_Loop times each frame's work - logic and drawing, not the wait for
 		// the network - and online the slowest player's average of it sets everyone's game speed. Zoomed
-		// out, drawing more must not take an observer below 60 frames a second.
+		// out, drawing more must not take an observer below 60 frames a second - nor near it: the guard
+		// works to a budget of 65, so a slower computer or a bigger battle still has room before 60.
 		//
 		// The average alone says too late: the frame timer does not let a quick frame bank its spare
 		// time - it sleeps to the next tick - while a slow one loses it, so uneven frames (the AI's
 		// turns, a battle) drop below 60 with the average still well under 17 ms. Each frame counts
-		// as at least a 60th of a second, as the timer makes it; the frames a second that gives is what
-		// the game can hold. Two blocks under 58 step the zoom back in a notch and stop it going out
-		// that far again; half a minute of plenty of room lets it out a notch again. And while the game
-		// is under 58 anyway - a big battle, a slow computer - it does not zoom out past the normal size.
+		// as at least a 65th of a second, the budget; the frames a second that gives is what the game
+		// could hold. Two blocks under 63 step the zoom back in a notch and stop it going out that far
+		// again; half a minute of plenty of room lets it out a notch again. And while the game is under
+		// 63 anyway - a big battle, a slow computer - it does not zoom out past the normal size.
 		namespace Guard
 		{
 			constexpr int BlockFrames = 64;
-			constexpr double TargetFps = 60.0;
+			constexpr double TargetFps = 65.0; // the budget: the game runs at 60
 			constexpr double FrameMs = 1000.0 / TargetFps;
 			constexpr double MinFps = TargetFps - 2.0;
 			constexpr double RoomMs = 10.0 * 60.0 / TargetFps;
@@ -143,7 +144,7 @@ namespace ObserverZoom
 
 			// Frames left out: a zoom to a new size redraws the whole battlefield once (20-70 ms), which
 			// says nothing of what the new size costs a frame. A fast scroll makes several, enough to
-			// pull a block under 58 with the game drawing every other frame in good time.
+			// pull a block under 63 with the game drawing every other frame in good time.
 			constexpr int ResizeFrames = 2; // the frame that resized and the one after
 			int Settling = 0;
 		}
@@ -380,7 +381,7 @@ namespace ObserverZoom
 				Anchored = false;
 
 				wchar_t text[128];
-				swprintf_s(text, L"Zoom limited to %d%%: zoomed out further the game would run below 60 FPS.",
+				swprintf_s(text, L"Zoom limited to %d%%: zoomed out further the game could drop below 60 FPS.",
 					static_cast<int>(std::lround(Limit * 100)));
 				MessageListClass::Instance.PrintMessage(text, 0x96, -1, true);
 				Debug::Log("[ObserverZoom] %.1f frames a second (%.1f ms average): zoom limited to %.2f\n", heldFps, average, Limit);
@@ -975,8 +976,8 @@ namespace ObserverZoom
 			if (std::abs(std::log(target)) < 0.05) // through the normal size on the way
 				target = 1.0;
 
-			// Not out past the normal size while the game cannot hold 60 as it is. Back out to it is
-			// fine: zoomed in draws less than it.
+			// Not out past the normal size while the game is short of the budget as it is. Back out to
+			// it is fine: zoomed in draws less than it.
 			const double floor = std::min(Target, 1.0);
 			if (target < floor && Guard::SlowNow)
 			{
@@ -986,7 +987,7 @@ namespace ObserverZoom
 				{
 					Guard::RefusedAt = now;
 					MessageListClass::Instance.PrintMessage(
-						L"Cannot zoom out past 100%: the game is running below 60 FPS.", 0x96, -1, true);
+						L"Cannot zoom out past 100%: the game is too close to dropping below 60 FPS.", 0x96, -1, true);
 				}
 			}
 
