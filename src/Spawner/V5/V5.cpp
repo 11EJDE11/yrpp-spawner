@@ -27,6 +27,7 @@ void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 
 #include <Spawner/Spawner.h>
 #include <Spawner/ProtocolZero.h>
+#include <Spawner/RenderSkip.h>
 #include <Ext/Session/Body.h>
 #include <UI/DesyncDialog.h>
 #include <Utilities/Debug.h>
@@ -41,6 +42,7 @@ void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 #include <SessionClass.h>
 #include <TheirSync.h>
 #include <TacticalClass.h>
+#include <Timer.h>
 #include <UDPInterfaceClass.h>
 #include <Unsorted.h>
 #include <WWMessageBox.h>
@@ -376,9 +378,29 @@ namespace
 		++g_tailSent;
 	}
 
-	// Keeps the window and the battlefield responsive while we wait on the network, the way
-	// Wait_For_Players does.
-	void PumpWhileWaiting(DWORD waitedMs)
+	// The lockstep's input passes (mouse, keys, scroll, draw) while a frame is waited for. The lockstep
+	// spends a frame's spare time in Sync_Delay, running passes for as long as more than 10 ms of it
+	// is left (0x55E23D), and a frame that isn't there in time stops it in Wait_For_Players, which runs
+	// them back to back. The edge and right-drag scroll move a set amount each pass, so a V5 game, whose
+	// frames spend that time waiting here instead, scrolled at about one pass a frame - a third of the
+	// lockstep's speed on a PC drawing in 1-3 ms (147-185 passes a second at 60 fps) - and stopped while
+	// a frame was late. The frame timer Main_Loop starts each frame says how far the frame is from due.
+	constexpr int PassSpareMs = 10; // Sync_Delay's: a pass only with more than this left
+	constexpr int PassLateMs = 10;  // a frame this late is a stall: passes back to back
+
+	bool FramePassDue()
+	{
+		const auto& timer = GameTimers::NetFrameTimer;
+		const int left = timer.TimeLeft - (int)(MSTimer::GetTime() - timer.StartTime);
+		if (left > PassSpareMs)
+			return !RenderSkip::ThrottleActive(); // as Sync_Delay's spare pass (RenderSkip.cpp)
+		return -left > PassLateMs;
+	}
+
+	// Keeps the window and the battlefield responsive while we wait on the network. Waiting for a
+	// frame, it runs the lockstep's input passes (above); otherwise (the start barrier, or no frame
+	// timer running) it draws every 16 ms once the wait has gone on a while.
+	void PumpWhileWaiting(DWORD waitedMs, bool forFrame)
 	{
 		static DWORD lastUi = 0;
 
@@ -392,7 +414,10 @@ namespace
 		Game::CallBack();
 
 		const DWORD now = timeGetTime();
-		if (waitedMs > 50 && now - lastUi >= 16 && Game::SpecialDialog == 0 && Game::IsFocused)
+		const bool frameTimed = forFrame && GameTimers::NetFrameTimer.IsTicking();
+		const bool pass = Game::SpecialDialog == 0 && Game::IsFocused
+			&& (frameTimed ? FramePassDue() : waitedMs > 50 && now - lastUi >= 16);
+		if (pass)
 		{
 			lastUi = now;
 			DWORD key = 0;
@@ -402,6 +427,7 @@ namespace
 			if (TacticalClass::Instance)
 				TacticalClass::Instance->Update();
 			MapClass::Instance.Render();
+			return;
 		}
 
 		Sleep(waitedMs > 50 ? 1 : 0);
@@ -1027,7 +1053,7 @@ namespace
 				return false;
 			}
 
-			PumpWhileWaiting(now - start);
+			PumpWhileWaiting(now - start, false);
 		}
 
 		Debug::Log("[V5] game started at frame %d after %lums\n", (int)Unsorted::CurrentFrame, timeGetTime() - start);
@@ -1607,7 +1633,7 @@ void V5::QueueAI()
 			}
 
 			V5Net::SetPacing(frame, 0, g_logicMsX10, g_renderMsX10, 2);
-			PumpWhileWaiting(waited);
+			PumpWhileWaiting(waited, true);
 			DrainNetLog();
 
 			// A host-clocked game's host stops closing frames when it hands over, and says who the
