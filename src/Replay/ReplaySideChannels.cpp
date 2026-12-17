@@ -117,7 +117,8 @@ namespace ReplaySystem
 				return true;
 
 			case SideChannelEventType::BeaconPlace:
-				// -1 asks the engine to pick a free slot, which is how a local placement is recorded.
+				// -1 asks the engine to pick a free slot, which is how a local placement is recorded
+				// unless it replaces the oldest beacon (AutoDeleteBeacons.cpp).
 				if (record.House < 0 || record.House >= MaxHouses
 					|| record.Aux < -1 || record.Aux >= MaxBeaconSlots)
 				{
