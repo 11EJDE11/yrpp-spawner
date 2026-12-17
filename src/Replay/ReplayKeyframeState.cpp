@@ -20,6 +20,7 @@
 #include "ReplayKeyframeState.h"
 #include "ReplayKeyframeState.Internal.h"
 
+#include <Misc/AutoDeleteBeacons.h>
 #include <Utilities/Debug.h>
 
 #include <AircraftClass.h>
@@ -202,6 +203,7 @@ namespace ReplaySystem::KeyframeState
 				saved.X = beacon->Coord.X;
 				saved.Y = beacon->Coord.Y;
 				saved.Z = beacon->Coord.Z;
+				saved.Order = AutoDeleteBeacons::GetPlacementOrder(static_cast<int>(house), static_cast<int>(slot));
 				std::copy_n(beacon->Text, saved.Text.size(), saved.Text.begin());
 				saved.Text.back() = 0;
 			}
@@ -347,6 +349,7 @@ namespace ReplaySystem::KeyframeState
 					beacon->Bitfield = static_cast<byte>(BeaconClass::Flag::Assigned);
 					std::copy(saved.Text.begin(), saved.Text.end(), beacon->Text);
 					manager.Beacons[house][slot] = beacon;
+					AutoDeleteBeacons::RestorePlacementOrder(static_cast<int>(house), static_cast<int>(slot), saved.Order);
 					++manager.AllocatedCount;
 				}
 

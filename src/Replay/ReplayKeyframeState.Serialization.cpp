@@ -122,7 +122,7 @@ namespace ReplaySystem::KeyframeState::Detail
 	}
 	template<typename A> void Visit(A& a, BeaconSnapshot& v)
 	{
-		Replay::CheckpointCodec::Fields(a, v.Present, v.X, v.Y, v.Z, v.Text);
+		Replay::CheckpointCodec::Fields(a, v.Present, v.X, v.Y, v.Z, v.Order, v.Text);
 	}
 	template<typename A> void Visit(A& a, SnapshotData& v)
 	{

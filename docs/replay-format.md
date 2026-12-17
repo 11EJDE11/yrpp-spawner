@@ -443,7 +443,7 @@ codec decodes them from untrusted UTF-8 into fixed arrays - and then checks each
 - chat: `House` within the 8 houses `BeaconManagerClass::Beacons[8][3]` allows for. An `Aux` outside
   `ColorScheme::Array` is not a reason to drop the line; it falls back to scheme 0;
 - beacon place: `House`, `Aux` from -1 (the engine picks a free slot, which is how a local placement
-  is recorded) to 2, and X and Y inside the 512x512-cell map;
+  is recorded unless it replaces the oldest beacon) to 2, and X and Y inside the 512x512-cell map;
 - beacon delete and beacon text: `House`, and `Aux` a slot from 0 to 2;
 - taunt: `Aux` a valid taunt command (`VoxClass::IsValidTauntCommand`). The house is not checked.
 
@@ -974,7 +974,7 @@ accumulates a playback history. Object references are resolved against the loade
 Seeking scans and decompresses preceding replay records without executing their gameplay events.
 That rebuilds the last recorded camera position, selection IDs, and game speed. The snapshot
 restores simulation state, including RNG, timers, object order, planning routes, map state, and
-Ares particles. Beacons and their text are also captured in the sidecar and restored directly,
+Ares particles. Beacons, their text and placement order are also captured in the sidecar and restored directly,
 without placement sounds or network messages. Chat and taunts from skipped frames are not played.
 CRC comparison counters describe only the frames actually simulated; they are diagnostics, not
 inputs to resuming simulation.

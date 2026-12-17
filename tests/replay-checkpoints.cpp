@@ -74,6 +74,7 @@ static void TestSnapshot()
 	data.Beacons[7][2].Present = true;
 	data.Beacons[7][2].X = 1024;
 	data.Beacons[7][2].Y = 2048;
+	data.Beacons[7][2].Order = 5;
 	data.Beacons[7][2].Text[0] = L'B';
 	const auto expected = Encode(data);
 	Snapshot snapshot;
