@@ -48,6 +48,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WarFactoryTether.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.DefeatedGapShroud.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.GroupCellAction.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MirageInsignia.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\LocalOptionsMenu.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\ChronoHarvDetour.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.CommonCrashes.cpp" />
