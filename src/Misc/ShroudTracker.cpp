@@ -924,6 +924,21 @@ namespace
 		ShroudView::TouchAll(viewer.House);
 	}
 
+	// Bugfixes.DefeatedGapShroud.cpp's reset on the viewer's machine when its house is defeated: no gap
+	// covers a cell any more and no cell waits to go black again.
+	void ForgetGapsFor(Viewer& viewer)
+	{
+		for (const int index : Tracker.AllCells)
+		{
+			viewer.Cells[index].Gaps = 0;
+			viewer.Cells[index].Flags &= ~FlagToShroud;
+		}
+
+		viewer.Invalid.Gaps = 0;
+		viewer.Invalid.Flags &= ~FlagToShroud;
+		ShroudView::TouchAll(viewer.House);
+	}
+
 	// 0x578100 on every machine, every 120 frames: cells marked to go black again do.
 	void RegrowFor(Viewer& viewer)
 	{
@@ -1502,6 +1517,25 @@ namespace ShroudTracker
 
 		for (auto& viewer : Tracker.Viewers)
 			DeleteGapFor(viewer, pTechno);
+
+		ShroudView::Flush();
+	}
+
+	void OnHouseDefeated(HouseClass* pHouse)
+	{
+		if (!Tracker.Active || Tracker.Suppress)
+			return;
+
+		Viewer* const pViewer = ViewerOf(pHouse);
+		if (!pViewer)
+			return;
+
+		ForgetGapsFor(*pViewer);
+
+		// The house's machine clears its map next (Clear_Shroud_0, 0x4FC20F). This machine's own run of it
+		// reaches the wrapper for the local player only, so another house's copy is cleared here.
+		if (pHouse != HouseClass::CurrentPlayer)
+			ClearShroudWholeFor(*pViewer);
 
 		ShroudView::Flush();
 	}

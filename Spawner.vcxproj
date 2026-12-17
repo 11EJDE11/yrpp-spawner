@@ -45,6 +45,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.AlliedDocking.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.FreeUnitPlacement.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WarFactoryTether.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.DefeatedGapShroud.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.GroupCellAction.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\LocalOptionsMenu.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\ChronoHarvDetour.cpp" />

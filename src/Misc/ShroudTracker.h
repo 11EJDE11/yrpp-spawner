@@ -92,4 +92,8 @@ namespace ShroudTracker
 	// From the gap hooks.
 	void OnGapCreated(TechnoClass* pTechno);
 	void OnGapDeleted(TechnoClass* pTechno);
+
+	// From MPlayer_Defeated, for every house: what the house's own machine does to its cells (see
+	// Bugfixes.DefeatedGapShroud.cpp and Clear_Shroud_0).
+	void OnHouseDefeated(HouseClass* pHouse);
 }
