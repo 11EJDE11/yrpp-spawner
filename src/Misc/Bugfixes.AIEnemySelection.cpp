@@ -142,6 +142,7 @@ DEFINE_HOOK(0x4FD538, HouseClass_ExpertAI_RecheckClosest, 0x7)
 	return 0;
 }
 
+// Todo: Remove with Phobos 0.5
 // The alliance is checked one way, as UpdateAngerNodes does.
 DEFINE_HOOK(0x4FD616, HouseClass_ExpertAI_SkipAllies, 0x9)
 {
@@ -152,6 +153,8 @@ DEFINE_HOOK(0x4FD616, HouseClass_ExpertAI_SkipAllies, 0x9)
 	return pThis->IsAlliedWith(pTarget) ? SkipHouse : 0;
 }
 
+// Keep with Phobos 0.5: its hook here measures only to the base cell, without the Construction Yard and MCV
+// tracking above.
 DEFINE_HOOK(0x4FD635, HouseClass_ExpertAI_MeasureToTarget, 0x5)
 {
 	enum { SkipHouse = 0x4FD6FE, UseCell = 0x4FD657 };
