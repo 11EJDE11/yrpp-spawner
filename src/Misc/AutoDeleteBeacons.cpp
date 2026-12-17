@@ -28,6 +28,7 @@
 #include <HouseClass.h>
 #include <MessageListClass.h>
 #include <SessionClass.h>
+#include <StringTable.h>
 #include <Surface.h>
 
 #include <algorithm>
@@ -62,8 +63,9 @@ namespace
 
 	// The least time between replacements. Deleting a beacon by hand used to slow a player down; without
 	// this they could flood their allies with radar events and announcements.
-	constexpr DWORD ReplaceDelayMs = 1000;
+	constexpr DWORD ReplaceDelayMs = 3000;
 	DWORD LastReplaceTime = 0;
+	bool WaitMessageShown = false; // once per wait, so that repeated presses don't fill the screen
 
 	// Beacon packets name only a house and a slot and can arrive out of order, so a late one could act on
 	// the beacon that has since taken the slot. Each is sent with its beacon's placement number in the
@@ -188,8 +190,17 @@ DEFINE_HOOK(0x4AC99F, DisplayClass_BeaconModeControl_AllowAtLimit, 0x5)
 	if (IsTypingBeaconText(house))
 		return Refused;
 
-	// Too soon after the last replacement the usual limit applies, so only a free slot opens the mode.
-	return GetTickCount() - LastReplaceTime < ReplaceDelayMs ? 0 : Allowed;
+	if (BeaconManagerClass::Instance.CanPlaceBeacon(house) || GetTickCount() - LastReplaceTime >= ReplaceDelayMs)
+		return Allowed;
+
+	if (!WaitMessageShown)
+	{
+		WaitMessageShown = true;
+		MessageListClass::Instance.PrintMessage(StringTable::TryFetchString("TXT_BEACON_WAIT",
+			L"Wait a moment before placing another beacon."), 0x96, -1, true);
+	}
+
+	return Refused;
 }
 
 // DisplayClass::Mouse_Left_Release, the arguments of PlaceBeacon pushed: the house, the coordinates
@@ -204,6 +215,7 @@ DEFINE_HOOK(0x4AC095, DisplayClass_MouseLeftRelease_ReplaceOldestBeacon, 0x5)
 		const auto oldest = std::min_element(std::begin(order), std::end(order));
 		R->Stack<int>(0x10, static_cast<int>(std::distance(std::begin(order), oldest)));
 		LastReplaceTime = GetTickCount();
+		WaitMessageShown = false;
 	}
 
 	return 0;
