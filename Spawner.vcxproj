@@ -196,6 +196,7 @@
     <!-- Misc -->
     <ClInclude Include="$(ThisDir)\src\UI\DesyncDialog.h" />
     <ClInclude Include="$(ThisDir)\src\UI\DesyncDialog.Resource.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\AutoDeleteBeacons.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Bugfixes.Desyncs.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\GameView.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Observers.Zoom.h" />

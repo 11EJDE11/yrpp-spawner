@@ -974,7 +974,7 @@ accumulates a playback history. Object references are resolved against the loade
 Seeking scans and decompresses preceding replay records without executing their gameplay events.
 That rebuilds the last recorded camera position, selection IDs, and game speed. The snapshot
 restores simulation state, including RNG, timers, object order, planning routes, map state, and
-Ares particles. Beacons and their text are also captured in the sidecar and restored directly,
+Ares particles. Beacons, their text and placement order are also captured in the sidecar and restored directly,
 without placement sounds or network messages. Chat and taunts from skipped frames are not played.
 CRC comparison counters describe only the frames actually simulated; they are diagnostics, not
 inputs to resuming simulation.

@@ -17,17 +17,21 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "AutoDeleteBeacons.h"
+
 #include <Replay/ReplaySystem.h>
 #include <Utilities/Macro.h>
 
 #include <BeaconClass.h>
 #include <BeaconManagerClass.h>
+#include <GlobalPacketType.h>
 #include <HouseClass.h>
 #include <MessageListClass.h>
 #include <SessionClass.h>
 #include <Surface.h>
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 #include <type_traits>
 
@@ -53,10 +57,33 @@ namespace
 
 	// When each slot was last filled. A slot number says nothing about age: a deleted beacon's slot is
 	// the next one used. Not reset between games, as a slot is stamped again before it is compared.
-	// The exception is taking over a replay after a seek: the keyframe restores the beacons without
-	// their order, so the one replaced may not be the oldest.
 	unsigned int PlacementOrder[MaxHouses][MaxSlots] = {};
 	unsigned int LastPlacement = 0;
+
+	// The least time between replacements. Deleting a beacon by hand used to slow a player down; without
+	// this they could flood their allies with radar events and announcements.
+	constexpr DWORD ReplaceDelayMs = 1000;
+	DWORD LastReplaceTime = 0;
+
+	// Beacon packets name only a house and a slot and can arrive out of order, so a late one could act on
+	// the beacon that has since taken the slot. Each is sent with its beacon's placement number in the
+	// end of Name, which a player name (20 characters at most) never reaches. Older versions ignore it.
+	struct PacketTag
+	{
+		static constexpr unsigned int ExpectedMagic = 0x4E434542; // 'BECN'
+
+		unsigned int Magic;
+		unsigned int Number;
+	};
+	constexpr size_t TagOffset = sizeof(GlobalPacketType::Name) - sizeof(PacketTag);
+
+	// The number of the latest beacon heard of in each slot, and text that came before its beacon.
+	unsigned int ReceivedNumber[MaxHouses][MaxSlots] = {};
+	struct
+	{
+		unsigned int Number;
+		wchar_t Text[std::extent_v<decltype(decltype(GlobalPacketType::BeaconText)::Message)>];
+	} EarlyText[MaxHouses][MaxSlots] = {};
 
 	// Other fields follow the 8 houses' slots, so a house past them must never get this far.
 	bool IsValidHouse(int house)
@@ -81,18 +108,88 @@ namespace
 		return std::any_of(std::begin(beacons), std::end(beacons),
 			[](const BeaconClass* pBeacon) { return pBeacon && pBeacon->IsSelected(); });
 	}
+
+	bool IsValidSlot(int house, int slot)
+	{
+		return IsValidHouse(house) && slot >= 0 && slot < MaxSlots;
+	}
+
+	void TagPacket(GlobalPacketType& packet, int house, int slot)
+	{
+		if (!IsValidSlot(house, slot))
+			return;
+
+		const PacketTag tag { PacketTag::ExpectedMagic, PlacementOrder[house][slot] };
+		std::memcpy(packet.Name + TagOffset, &tag, sizeof(tag));
+	}
+
+	// Whether the engine should handle a received beacon packet.
+	bool AcceptPacket(const GlobalPacketType& packet)
+	{
+		const bool isText = packet.Command == NetCommandType::NET_EDIT_BEACON;
+		const int house = isText ? packet.BeaconText.HouseIndex : packet.Beacon.HouseIndex;
+		const int slot = isText ? packet.BeaconText.BeaconIndex : packet.Beacon.BeaconIndex;
+
+		// The engine indexes its table with these unchecked.
+		if (!IsValidSlot(house, slot))
+			return false;
+
+		PacketTag tag;
+		std::memcpy(&tag, packet.Name + TagOffset, sizeof(tag));
+		if (tag.Magic != PacketTag::ExpectedMagic)
+			return true;
+
+		auto& received = ReceivedNumber[house][slot];
+		if (isText)
+		{
+			if (tag.Number > received)
+			{
+				auto& early = EarlyText[house][slot];
+				early.Number = tag.Number;
+				wcsncpy_s(early.Text, std::size(early.Text), packet.BeaconText.Message, _TRUNCATE);
+			}
+			return tag.Number == received;
+		}
+
+		// A place packet for a beacon already heard of is late: the beacon was replaced or deleted.
+		if (tag.Number < received || (tag.Number == received && packet.Command == NetCommandType::NET_PLACE_BEACON))
+			return false;
+
+		received = tag.Number;
+		return true;
+	}
+}
+
+unsigned int AutoDeleteBeacons::GetPlacementOrder(int house, int slot)
+{
+	return IsValidSlot(house, slot) ? PlacementOrder[house][slot] : 0;
+}
+
+void AutoDeleteBeacons::RestorePlacementOrder(int house, int slot, unsigned int order)
+{
+	if (!IsValidSlot(house, slot))
+		return;
+
+	PlacementOrder[house][slot] = order;
+	LastPlacement = std::max(LastPlacement, order);
 }
 
 // DisplayClass::Beacon_Mode_Control, turning the mode on, before it asks whether a slot is free.
 DEFINE_HOOK(0x4AC99F, DisplayClass_BeaconModeControl_AllowAtLimit, 0x5)
 {
-	enum { Allowed = 0x4AC9B8 };
+	enum { Allowed = 0x4AC9B8, Refused = 0x4AC9B6 };
 
 	const int house = HouseClass::CurrentPlayer->ArrayIndex;
 
+	if (!IsActiveFor(house))
+		return 0;
+
 	// The mode deselects every beacon, and text still being typed for one would then be sent as chat.
-	// Leave the limit in place until it is finished.
-	return IsActiveFor(house) && !IsTypingBeaconText(house) ? Allowed : 0;
+	if (IsTypingBeaconText(house))
+		return Refused;
+
+	// Too soon after the last replacement the usual limit applies, so only a free slot opens the mode.
+	return GetTickCount() - LastReplaceTime < ReplaceDelayMs ? 0 : Allowed;
 }
 
 // DisplayClass::Mouse_Left_Release, the arguments of PlaceBeacon pushed: the house, the coordinates
@@ -106,6 +203,7 @@ DEFINE_HOOK(0x4AC095, DisplayClass_MouseLeftRelease_ReplaceOldestBeacon, 0x5)
 		const auto& order = PlacementOrder[house];
 		const auto oldest = std::min_element(std::begin(order), std::end(order));
 		R->Stack<int>(0x10, static_cast<int>(std::distance(std::begin(order), oldest)));
+		LastReplaceTime = GetTickCount();
 	}
 
 	return 0;
@@ -132,8 +230,67 @@ DEFINE_HOOK(0x430CC9, BeaconManagerClass_PlaceBeacon_StampOrder, 0x7)
 	GET(const int, house, EBX);
 	GET_STACK(const int, slot, STACK_OFFSET(0x1E0, 0x14));
 
-	if (IsValidHouse(house) && slot >= 0 && slot < MaxSlots)
+	if (IsValidSlot(house, slot))
 		PlacementOrder[house][slot] = ++LastPlacement;
 
 	return 0;
+}
+
+// The loops that send a place, delete or text packet to each player, the packet filled in.
+DEFINE_HOOK(0x430E0C, BeaconManagerClass_PlaceBeacon_TagPacket, 0x6)
+{
+	REF_STACK(GlobalPacketType, packet, STACK_OFFSET(0x1E0, -0x1C8));
+	TagPacket(packet, packet.Beacon.HouseIndex, packet.Beacon.BeaconIndex);
+	return 0;
+}
+
+DEFINE_HOOK(0x4313B3, BeaconManagerClass_DeleteBeacon_TagPacket, 0x6)
+{
+	REF_STACK(GlobalPacketType, packet, STACK_OFFSET(0x1F0, -0x1C8));
+	TagPacket(packet, packet.BeaconDelete.HouseIndex, packet.BeaconDelete.BeaconIndex);
+	return 0;
+}
+
+DEFINE_HOOK(0x4315F9, BeaconManagerClass_EditBeaconMessage_TagPacket, 0x6)
+{
+	REF_STACK(GlobalPacketType, packet, STACK_OFFSET(0x1EC, -0x1C8));
+	TagPacket(packet, packet.BeaconText.HouseIndex, packet.BeaconText.BeaconIndex);
+	return 0;
+}
+
+// Network_Call_Back, before its switch on the command of a received packet.
+DEFINE_HOOK(0x48D569, NetworkCallBack_CheckBeaconPacket, 0x6)
+{
+	enum { Drop = 0x48DAD3 };
+
+	const auto& packet = SessionClass::GlobalReceivePacket;
+	switch (packet.Command)
+	{
+	case NetCommandType::NET_PLACE_BEACON:
+	case NetCommandType::NET_DELETE_BEACON:
+	case NetCommandType::NET_EDIT_BEACON:
+		return AcceptPacket(packet) ? 0 : Drop;
+
+	default:
+		return 0;
+	}
+}
+
+// Network_Call_Back, a received beacon placed. Give it the text that arrived before it.
+DEFINE_HOOK(0x48D7D0, NetworkCallBack_PlaceBeacon_EarlyText, 0x5)
+{
+	enum { Handled = 0x48DAD3 };
+
+	const auto& beacon = SessionClass::GlobalReceivePacket.Beacon;
+	const int house = beacon.HouseIndex;
+	const int slot = beacon.BeaconIndex;
+	auto& early = EarlyText[house][slot];
+
+	if (early.Number && early.Number == ReceivedNumber[house][slot])
+	{
+		BeaconManagerClass::Instance.EditBeaconMessage(early.Text, house, slot, false);
+		early.Number = 0;
+	}
+
+	return Handled;
 }

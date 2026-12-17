@@ -287,6 +287,7 @@ namespace ReplaySystem::KeyframeState::Detail
 		int32_t X = 0;
 		int32_t Y = 0;
 		int32_t Z = 0;
+		uint32_t Order = 0; // placement order, for AutoDeleteBeacons
 		std::array<wchar_t, 128> Text {};
 	};
 
