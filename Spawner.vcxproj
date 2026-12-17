@@ -45,6 +45,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.AlliedDocking.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.FreeUnitPlacement.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WarFactoryTether.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ClosestOverflowFactory.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\ChronoHarvDetour.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.CommonCrashes.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.Desyncs.cpp" />
