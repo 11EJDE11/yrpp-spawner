@@ -39,6 +39,7 @@
     <!-- Misc -->
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.AIDifficultyRules.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.AIEnemySelection.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ClampTacticalPos.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ClickDestination.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ApproachTargetBridge.cpp" />
