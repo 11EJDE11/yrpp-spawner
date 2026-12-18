@@ -201,6 +201,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		Allies_ShowPassengers    = pINI->ReadBool(pSettingsSection, "Allies.ShowPassengers", Allies_ShowPassengers);
 		DisableChat              = pINI->ReadBool(pSettingsSection, "DisableChat", DisableChat);
 		DisableChatWhenDefeated  = pINI->ReadBool(pSettingsSection, "DisableChatWhenDefeated", DisableChatWhenDefeated);
+		HardcoreMode             = pINI->ReadBool(pSettingsSection, "HardcoreMode", HardcoreMode);
 	}
 }
 
