@@ -66,6 +66,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WaveDrawing.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SellOnWall.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SpawnedCommands.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ParasiteLocation.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.TunnelOwnerChange.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WallUntargetable.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ChronoNoRoom.cpp" />
