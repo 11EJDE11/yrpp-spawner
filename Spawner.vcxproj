@@ -64,6 +64,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.TypeSelect.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MouseInterval.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WaveDrawing.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SellOnWall.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\CopyProtection.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\DisableEdgeScrolling.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\DisableSaveLoad.cpp" />
