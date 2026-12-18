@@ -26,6 +26,17 @@ IDs refer to the analysis chunks: `vanilla-*` (Vanilla fixes), `phobosfix-*` (Ph
 | vanilla-01-04 | Observers can see Ivan bombs attached by any house | ui-visual | local-only | S | 0.6 Vanilla fixes |
 | vanilla-06-04 | Cursor update interval lowered from 16ms to 1ms | ui-visual | local-only | S | 0.5 Vanilla fixes |
 
+### Where the spawner's versions differ from Phobos develop
+
+Each fix is in its own `src/Misc/Bugfixes.*.cpp` (the observer Ivan bomb one is in `Observers.Visibility.cpp`). Most are straight copies. These are not:
+
+- **Wall sell (vanilla-10-10)**, `Bugfixes.SellOnWall.cpp`: the sell event asks the unit's own `CanBeSold()`, the check the sell cursor makes and where Ares applies `UnitsUnsellable`, `Unsellable` and `UnitSell`, instead of reading those keys through Phobos's INI parsing, which the spawner doesn't have.
+- **Chronosphere cell 0,0 (vanilla-07-01)**, `Bugfixes.ChronoNoRoom.cpp`: Phobos reads `TeleportLocomotionClass::MakeRoom`'s coords argument at `STACK_OFFSET(0x5C, 0x4)`, but the function's frame there is 0x38 bytes (`sub esp, 28h` and four pushes; the function reads that argument as `[esp+3Ch]` itself), so that reads the caller's stack. The spawner reads it at `STACK_OFFSET(0x38, 0x4)`.
+- **Tree cell (vanilla-04-08)**, `Bugfixes.TreeCellInfantryOwner.cpp`: Phobos counts infantry per cell in its cell extension, which is saved with the game. The spawner has neither, so it resets the owner when every spot bit still set belongs to the trees in the cell (their bits come from the type's `TemperateOccupationBits` / `SnowOccupationBits`, as `TerrainClass::Set_Occupy_Bit` sets them). Nothing to save, same result.
+- **Spawned and slave commands (vanilla-09-08)**, `Bugfixes.SpawnedCommands.cpp`: Phobos's owner test is left out, since it compares the unit's house with itself. The berserk test Phobos has is kept, so berserk units ignore these commands too.
+- **Deployed infantry (interop-01-09)**, `Bugfixes.DeployedInfantryDamage.cpp`: Phobos 0.4.0.2's jump at `0x517FF5` is put back to the original bytes while WinMain loads settings, after Phobos applied it in its ExeRun hook, and only if it is that exact jump.
+- **Cursor interval (vanilla-06-04)**, `Bugfixes.MouseInterval.cpp`: a 4-byte patch of the `mov` immediate at `0x7B853C` instead of a hook.
+
 ## Worth considering (66)
 
 | ID | Fix | Kind | Sync | Effort | Phobos source |
