@@ -231,6 +231,9 @@ DEFINE_HOOK(0x55D878, MainLoop_RecordPlaybackFrameState, 0x6)
 	ReplaySystem::Controls::ServiceFrameStart();
 	ReplaySystem::Seek::ServiceFrameStart();
 
+	// Between frames, where the viewer's own changes of view are made.
+	ServiceWatchedPlayerQuit();
+
 	// Ahead of the frame's record being read, so nothing of a frame after the take over comes out
 	// of the replay.
 	ServiceTakeOver();
@@ -289,6 +292,24 @@ DEFINE_HOOK(0x64CAC0, ExecuteDoList_RecordConsumedEvent, 0x7)
 	}
 
 	return 0;
+}
+
+// Execute_DoList, where an event of the local house's is about to go to EventClass::Execute (the house
+// test at 0x64C8E0). An EXIT there sets PlayerAborts (0x4C7917) and the game ends: right for the
+// viewer's own quit, and for the recording player's, which is where the recording ends. Watching from
+// another player's seat makes that player's recorded quit the local house's as well, and playback
+// stopped there with the rest of the game unseen. It runs as the quit of another player that every
+// other machine saw (0x64C91B) instead, and the view moves on at the next frame start. EAX is the
+// event's slot and ECX the slot scaled, which both branches use as they are.
+DEFINE_HOOK(0x64C8E4, ExecuteDoList_ReplayWatchedPlayerExit, 0x7)
+{
+	enum { RunAsAnotherPlayers = 0x64C91B };
+
+	if (!ReplayState.Playback)
+		return 0;
+
+	const EventClass& event = EventClass::DoList.GetArray()[R->EAX<unsigned int>()];
+	return TakeWatchedPlayerExitAsRemote(event) ? RunAsAnotherPlayers : 0;
 }
 
 DEFINE_HOOK(0x64820E, Queue_AI_Multiplayer_RecordPlaybackEvents, 0x7)

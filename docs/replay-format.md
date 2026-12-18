@@ -1743,7 +1743,9 @@ the game.
 During playback Observe instead takes the spectator seat, as if the replay had been launched with
 `ReplaySpectator` (`ReplaySystem::SwitchToSpectatorView`, from a hook on the dialog's result at
 0x48CAB2). No resign is queued and the menu flag is left alone. It sets `ReplaySpectator` in the live
-config, so every spectator hook follows and a keyframe load takes the seat again. The observer
+config, so every spectator hook follows and a keyframe load takes the seat again. From another
+player's seat the view first goes back to the recording player's house (`SwitchSeat`), so the seat
+is the one a launch takes; the camera and selection stay as the viewer has them. The observer
 scoreboard was built at load with no observer, so the watched player is still on it. Two things a
 launch does are left out: the command bar is not closed (toggling it mid-game is what the
 `MPlayer_Defeated` hook at 0x4FC591 guards against), and the switch is one-way, since Take Over is
@@ -1797,6 +1799,27 @@ colouring and the observer loading screen match who is being watched.
 Beacons follow the viewpoint on their own, without anything here having to help: they are recorded
 for every house, and `Beacon_canbeseen` re-tests each one against the new `PlayerPtr`, so another
 seat shows that player's allies' beacons and hides their enemies'.
+
+### When the player being watched quits
+
+`Execute_DoList` sends an event of the local house's to `EventClass::Execute` (the house test at
+0x64C8E0), and an `EXIT` there sets `PlayerAborts` (0x4C7917): the game ends. From another player's
+seat that player's recorded quit is the local house's, so playback stopped the moment they left,
+with the rest of the game unseen. The same happened on the whole map when the spectator seat had
+been taken on such a house, which stepping through the players always did - the whole map comes
+after the last of them.
+
+A hook at 0x64C8E4, the first instruction of the local branch, sends such a quit down the branch for
+another player's (0x64C91B) instead, which is how every other machine in the game ran it. It only
+does so for an `EXIT` out of the recording: `PlaybackFrameEvents` notes the houses of the ones it
+puts in for the frame (`RecordedExitHouses`), since the viewer's own quit from the in-game menu is
+queued as the same house and has to end the game. The recording player's own quit is left alone
+too - that is where the recording ends.
+
+The view then moves at the next frame start (`ServiceWatchedPlayerQuit`, after a seek has finished)
+to the next player in stepping order who is still in the game - not defeated, and not gone
+(`HouseClass::IsGiverUpper`, which `Execute_DoList` sets on a house that quits, 0x64C7E7). With
+nobody left to watch, the quit is left to end playback as before. On the whole map nothing moves.
 
 Chat and taunts cannot follow it, and no amount of work on this side would change that - the sender
 decided who received them, so a message between two other players is not in the file to begin with.

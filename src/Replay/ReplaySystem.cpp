@@ -99,6 +99,8 @@ namespace ReplaySystem
 			ReplayState.TakeOverPending = false;
 			Controls::OnPlaybackStopped();
 			ReplayState.ExpectedEventsThisFrame = 0;
+			ReplayState.RecordedExitHouses = 0;
+			ReplayState.QuitSeatHouse = -1;
 			ReplayState.LastSyncFlushFrame = 0;
 			ReplayState.ExpectedGameCRC = 0;
 			ReplayState.HasExpectedGameCRC = false;
@@ -211,6 +213,28 @@ namespace ReplaySystem
 			}
 
 			return -1;
+		}
+
+		// The house of a human spawn.ini slot, the other way round; null when the slot has none.
+		HouseClass* HouseOfPlayerSlot(int playerSlot)
+		{
+			const auto* pConfig = GetConfig();
+			if (!pConfig || playerSlot < 0 || playerSlot >= static_cast<int>(std::size(pConfig->Players))
+				|| !pConfig->Players[playerSlot].IsHuman)
+			{
+				return nullptr;
+			}
+
+			auto& nodes = NodeNameType::Array;
+			const int nodeIndex = NodeIndexForPlayerSlot(playerSlot);
+			if (nodeIndex < 0 || nodeIndex >= nodes.Count)
+				return nullptr;
+
+			const auto* const pNode = nodes.GetItem(nodeIndex);
+			if (!pNode || pNode->HouseIndex < 0 || pNode->HouseIndex >= HouseClass::Array.Count)
+				return nullptr;
+
+			return HouseClass::Array.GetItem(pNode->HouseIndex);
 		}
 
 		void ApplyViewPlayerToCurrentPlayer()
@@ -513,6 +537,103 @@ namespace ReplaySystem
 			Debug::Log("[Replay] Taken over as %ls at frame %d.\n", pPlayer->UIName, frame);
 			Controls::PrintControlMessage(StringTable::TryFetchString("TXT_REPLAY_TAKEN_OVER",
 				L"You have taken over. Replay playback has ended."));
+		}
+
+		// The next player after this one, in the order the view steps through them, who is still in the
+		// game: not defeated and not gone. Null when there is none.
+		HouseClass* NextRemainingPlayer(const HouseClass* pAfter)
+		{
+			const int count = ShroudView::ShowableCount();
+			int at = -1;
+			for (int i = 0; i < count; ++i)
+			{
+				if (ShroudView::Showable(i) == pAfter)
+					at = i;
+			}
+
+			for (int step = 1; step <= count; ++step)
+			{
+				HouseClass* const pHouse = ShroudView::Showable((at + step) % count);
+				if (pHouse && pHouse != pAfter && !pHouse->Defeated && !pHouse->IsGiverUpper
+					&& PlayerSlotOfHouse(pHouse) >= 0)
+				{
+					return pHouse;
+				}
+			}
+
+			return nullptr;
+		}
+
+		bool TakeWatchedPlayerExitAsRemote(const EventClass& event)
+		{
+			if (!ReplayState.Playback || event.Type != EventType::Exit)
+				return false;
+
+			// Only an EXIT out of the recording. The viewer's own, from the in-game menu, is queued as
+			// the same house and has to end the game.
+			const int houseIndex = event.HouseIndex;
+			const uint32_t bit = houseIndex >= 0 && houseIndex < 32 ? 1u << houseIndex : 0u;
+			if ((ReplayState.RecordedExitHouses & bit) == 0)
+				return false;
+
+			ReplayState.RecordedExitHouses &= ~bit;
+
+			// The recording player's own quit is where the recording ends.
+			if (ResolveViewPlayerIndex() <= 0)
+				return false;
+
+			// The whole map needs no player to watch from.
+			if (ReplayState.SpectatorView)
+				return true;
+
+			// With nobody left to watch, the game is over for its players and playback ends with it.
+			if (!NextRemainingPlayer(HouseClass::CurrentPlayer))
+				return false;
+
+			ReplayState.QuitSeatHouse = houseIndex;
+			return true;
+		}
+
+		void ServiceWatchedPlayerQuit()
+		{
+			const int houseIndex = ReplayState.QuitSeatHouse;
+			if (houseIndex < 0)
+				return;
+
+			if (!ReplayState.Playback)
+			{
+				ReplayState.QuitSeatHouse = -1;
+				return;
+			}
+
+			// The seat cannot move during a seek, so this waits for it to finish.
+			if (Seek::IsSeeking())
+				return;
+
+			ReplayState.QuitSeatHouse = -1;
+
+			// Only while the viewer is still in that seat and its player is still gone: the viewer may
+			// have moved since, and a seek may have gone back to before the quit.
+			HouseClass* const pQuitter = houseIndex < HouseClass::Array.Count
+				? HouseClass::Array.GetItem(houseIndex) : nullptr;
+			if (!pQuitter || pQuitter != HouseClass::CurrentPlayer || ReplayState.SpectatorView
+				|| !pQuitter->IsGiverUpper)
+			{
+				return;
+			}
+
+			// Anyone still playing, or the whole map when the others went on the same frame.
+			HouseClass* const pNext = NextRemainingPlayer(pQuitter);
+
+			Debug::Log("[Replay] %ls, whose view was shown, left the game; moving to %ls on frame %d.\n",
+				pQuitter->UIName, pNext ? pNext->UIName : L"the whole map", static_cast<int>(Unsorted::CurrentFrame));
+
+			wchar_t text[160];
+			swprintf_s(text, StringTable::TryFetchString("TXT_REPLAY_PLAYER_LEFT", L"%ls has left the game."),
+				pQuitter->UIName);
+			Controls::PrintControlMessage(text);
+
+			ShroudView::Show(pNext);
 		}
 
 		// Fills rather than returns, so the caller's buffer is reused: this runs on every main loop
@@ -1286,6 +1407,7 @@ namespace ReplaySystem
 
 			const int eventsToReplay = ReplayState.ExpectedEventsThisFrame;
 			ReplayState.ExpectedEventsThisFrame = 0;
+			ReplayState.RecordedExitHouses = 0;
 
 			for (int i = 0; i < eventsToReplay; ++i)
 			{
@@ -1310,6 +1432,9 @@ namespace ReplaySystem
 					StopReplaySystem();
 					return;
 				}
+
+				if (replayEvent->Type == EventType::Exit && replayEvent->HouseIndex >= 0 && replayEvent->HouseIndex < 32)
+					ReplayState.RecordedExitHouses |= 1u << replayEvent->HouseIndex;
 
 				OrderFeedback::OnEventInjected(*replayEvent);
 			}
@@ -1577,6 +1702,29 @@ bool ReplaySystem::SwitchToSpectatorView()
 
 	if (ReplayState.SpectatorView)
 		return true;
+
+	// The spectator seat is the recording player's house made the observer, as a launch takes it. From
+	// another player's seat the view goes back to that house first: stepping through the players
+	// reaches the whole map from the last of them, and the seat left on that player's house would be
+	// the local house of a quit only the recording player's can end the replay with. The camera and
+	// selection stay as the viewer has them rather than snapping to the recording player's.
+	if (ResolveViewPlayerIndex() > 0)
+	{
+		if (HouseClass* const pRecorder = HouseOfPlayerSlot(0))
+		{
+			const bool lockViewport = ReplayState.LockViewport;
+			const bool selectUnits = ReplayState.SelectUnits;
+
+			// Refused with a notice during a seek. A recording player who cannot be watched from - an
+			// observer of the game - leaves the seat where it is, and that player's quit to the hook
+			// at 0x64C8E4.
+			if (!SwitchSeat(pRecorder) && Seek::IsSeeking())
+				return false;
+
+			ReplayState.LockViewport = lockViewport;
+			ReplayState.SelectUnits = selectUnits;
+		}
+	}
 
 	HouseClass* const pPlayer = HouseClass::CurrentPlayer;
 	if (!pPlayer)

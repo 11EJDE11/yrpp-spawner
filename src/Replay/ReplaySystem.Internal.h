@@ -69,6 +69,14 @@ namespace ReplaySystem
 			int ExpectedEventsThisFrame = 0;
 			int LastSyncFlushFrame = 0;
 
+			// The houses whose recorded EXIT is among the events put in for the frame being run, a bit
+			// per house index. Tells the quit of the player being watched from the viewer's own, which
+			// is queued as the same house.
+			uint32_t RecordedExitHouses = 0;
+			// The house whose seat the viewer was in when its player quit, or -1. The view moves off it
+			// at the next frame start.
+			int QuitSeatHouse = -1;
+
 			// The low 16 bits of the recorded hash, which is all the file keeps.
 			uint16_t ExpectedGameCRC = 0;
 			bool HasExpectedGameCRC = false;
@@ -158,6 +166,11 @@ namespace ReplaySystem
 		void PlaybackFrameEvents();
 		// Hands control to the viewer if the take over command asked for it. Runs at frame start.
 		void ServiceTakeOver();
+		// Whether an EXIT about to run as the local house's own is the recorded quit of the player
+		// being watched, which is to run as another player's instead of ending the game.
+		bool TakeWatchedPlayerExitAsRemote(const EventClass& event);
+		// Moves the view off a seat whose player has quit. Runs at frame start.
+		void ServiceWatchedPlayerQuit();
 		// Gives the viewer their input back from a trigger's cutscene lock. The scenario keeps its own
 		// flag, so the simulation and a save still see the lock.
 		void ReleaseCutsceneInputLock();

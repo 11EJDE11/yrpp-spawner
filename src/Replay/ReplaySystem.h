@@ -50,6 +50,8 @@ namespace ReplaySystem
 
 	// Moves the viewer into the observer seat mid-playback, as if the replay had been launched with
 	// ReplaySpectator. Taken by the in-game menu's Observe. One-way: Take Over is refused from it.
+	// From another player's seat the view goes back to the recording player's house first, which is
+	// the house a launch takes the seat on.
 	bool SwitchToSpectatorView();
 
 	// Whether playback shows the whole map from the spectator seat.
