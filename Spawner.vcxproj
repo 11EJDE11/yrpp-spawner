@@ -65,6 +65,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MouseInterval.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WaveDrawing.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SellOnWall.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WallUntargetable.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ChronoNoRoom.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.OffMapCrash.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\CopyProtection.cpp" />
