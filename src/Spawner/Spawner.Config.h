@@ -236,6 +236,7 @@ public:
 	// A defeated player, spawned spectators included, can no longer send chat, and their messages are
 	// dropped on arrival. For ladder games, against ghosting.
 	bool DisableChatWhenDefeated;
+	bool HardcoreMode;
 
 	SpawnerConfig() // default values
 		// Game Mode Options
@@ -393,6 +394,7 @@ public:
 		, Allies_ShowPassengers { false }
 		, DisableChat { false }
 		, DisableChatWhenDefeated { false }
+		, HardcoreMode { false }
 	{ }
 
 	void LoadFromINIFile(CCINIClass* pINI);
