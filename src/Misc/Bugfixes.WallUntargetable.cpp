@@ -40,8 +40,9 @@ DEFINE_HOOK(0x480EF6, CellClass_ReduceWall_BecomeUntargetable, 0x6)
 	return 0;
 }
 
-// 0x480630, where a wall overlay is removed from a cell and its neighbours are updated. The first site
-// removes the cell's own wall, so its owner is cleared too.
+// 0x480630, which works out a wall cell's connections from its neighbours and removes the cell's wall
+// when it is destroyed, at one site per wall overlay type. The game clears WallOwnerIndex at four of them
+// but not at the first, so it is cleared there too.
 DEFINE_HOOK_AGAIN(0x480952, CellClass_RemoveWall_BecomeUntargetable, 0xA)
 DEFINE_HOOK_AGAIN(0x48092B, CellClass_RemoveWall_BecomeUntargetable, 0xA)
 DEFINE_HOOK_AGAIN(0x4808FF, CellClass_RemoveWall_BecomeUntargetable, 0xA)
