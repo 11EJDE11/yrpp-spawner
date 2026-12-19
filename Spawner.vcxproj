@@ -103,6 +103,7 @@
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.LightRetint.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.MapRevealer.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.Spotlight.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Perf\Perf.ThreatAllies.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.TileBlit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.VoxelShadowCache.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.VoxelShadowMask.cpp" />
