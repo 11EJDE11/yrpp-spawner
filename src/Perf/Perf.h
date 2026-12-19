@@ -27,11 +27,11 @@
 // drop-in replacement with the original's exact results and side effects, so a game stays in sync
 // with players who do not have them. Cell_Shadow, the blitters, Fill_Rect_Trans and the end-of-frame
 // delete sweep are static jumps; the tile drawer's row loop and the removal announcements are hooks;
-// the MapRevealer, EmptyCells and Weapons takeovers wait for Syringe's hooks and check the code they
-// replace, the hooks in it included. Two exceptions: LightRedraw redraws less of the screen when a
-// light changes, so its picture can differ slightly; LightRetint is a fix as well as a speed-up (a
-// retint no longer leaves relit cells making new tile drawers for the rest of the game), and it only
-// touches drawing.
+// the MapRevealer, EmptyCells, Weapons and route search takeovers wait for Syringe's hooks and check
+// the code they replace, the hooks in it included. Two exceptions: LightRedraw redraws less of the
+// screen when a light changes, so its picture can differ slightly; LightRetint is a fix as well as a
+// speed-up (a retint no longer leaves relit cells making new tile drawers for the rest of the game),
+// and it only touches drawing.
 //
 // Measured together (each file's head comment has its own figures). The Invasion replay, 8 players and
 // 109,527 frames, every frame drawn: played back in 634.6 s without any of the drawing and shroud
@@ -45,6 +45,7 @@ namespace Perf
 	namespace EmptyCells { void Apply(); }
 	namespace Weapons { void Apply(); }
 	namespace Detach { void Check(); }
+	namespace AStar { void Apply(); }
 
 	// A Syringe hook as a DLL lists it in its hook table: where, how many bytes, whose and which.
 	struct KnownHook { DWORD Address; DWORD Length; const wchar_t* Module; const char* Name; };

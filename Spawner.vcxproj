@@ -92,6 +92,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\VideoMode.cpp" />
     <!-- Perf -->
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Perf\Perf.AStar.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.Blitters.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.CellShadow.cpp" />
     <ClCompile Include="$(ThisDir)\src\Perf\Perf.Detach.cpp" />
