@@ -234,6 +234,8 @@ DEFINE_HOOK(0x6F6A58, TechnoClass_DrawSelection_Observer2, 0x6)
 
 // Let observers see Crazy Ivan bombs planted by any house. The game shows a bomb only to its owner's side
 // or near a bomb detector, so an observer saw none. As Phobos develop's BombListClass_AI_Visibility.
+// Based on Phobos (https://github.com/Phobos-developers/Phobos), Copyright(C) Phobos developers: the observer
+// case is by Coronia (Phobos commit 83adabfb), in NetsuNegi's BombListClass_AI_Visibility (Phobos PR #2350).
 // TODO: Remove when the CnCNet YR client package ships Phobos 0.6 or later (not in a tagged build yet), which has the same fix.
 DEFINE_HOOK(0x438D44, BombListClass_AI_ObserverVisibility, 0x5)
 {

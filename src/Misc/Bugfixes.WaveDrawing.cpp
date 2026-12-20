@@ -3,6 +3,9 @@
 *
 *  Copyright(C) 2026-present CnCNet
 *
+*  The fixes in this file are copied from Phobos (https://github.com/Phobos-developers/Phobos),
+*  Copyright(C) Phobos developers, by JerryDing07 with NetsuNegi (Phobos PRs #2474 and #2476).
+*
 *  This program is free software: you can redistribute it and/or modify
 *  it under the terms of the GNU General Public License as published by
 *  the Free Software Foundation, either version 3 of the License, or
