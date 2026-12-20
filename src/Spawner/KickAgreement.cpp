@@ -273,6 +273,18 @@ namespace
 		return false;
 	}
 
+	// Whether something arrived lately from a player other than the given house.
+	bool Hears_Anyone_Recently_But(int house)
+	{
+		auto& players = NodeNameType::Array;
+		for (int i = 1; i < players.Count; i++)
+		{
+			if (players[i] != nullptr && players[i]->HouseIndex != house && Heard_Recently(players[i]->HouseIndex))
+				return true;
+		}
+		return false;
+	}
+
 	// Whether any player other than this one and the given house has been heard from in the last
 	// LongSilentMs: the same measure that decides who a decision asks how far it got.
 	bool Hears_Anyone_But(int house)
@@ -787,6 +799,27 @@ namespace
 					Debug::Log("[KickAgreement] House %d means to remove this player.\n", kick.MasterID);
 
 				RemovalPending = true;
+				return false;
+			}
+
+			// The same refusal as the others make (EXT_NET_KICK_COMMIT), for the player named: a cutoff
+			// below the frame this player executed, while it still hears players other than the one
+			// deciding, means the one deciding heard nobody's answer. A deaf player on an older build
+			// removed the master and then everyone else, and each one named left. This player stays;
+			// if the others did remove it, they stop sending to it and its own wait ends it here. Only
+			// the COMMIT carries the cutoff, so only the COMMIT removes this player: its orders follow it.
+			if (Is_Cancelled(kick.MasterID, kick.DecisionID) || packet.Command != EXT_NET_KICK_COMMIT)
+				return false;
+
+			// Not a vote: the player named isn't held while the others settle, so it can be a few frames
+			// past the cutoff of a removal the others agreed to. A player that hears nobody can't
+			// decide a vote (it never hears the asking), and its own removals aren't votes.
+			if (!kick.ByVote && kick.Frame < Unsorted::CurrentFrame - 1 && Hears_Anyone_Recently_But(kick.MasterID))
+			{
+				Debug::Log("[KickAgreement] Decision %d: refusing house %d's removal of this player. Its orders would "
+					"count up to frame %d, but this player executed frame %d and still hears others.\n",
+					kick.DecisionID, kick.MasterID, kick.Frame, Unsorted::CurrentFrame - 1);
+				Note_Cancelled(kick.MasterID, kick.DecisionID);
 				return false;
 			}
 
