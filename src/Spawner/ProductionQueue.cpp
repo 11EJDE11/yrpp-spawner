@@ -49,7 +49,10 @@
 #include <TechnoClass.h>
 #include <TechnoTypeClass.h>
 #include <EventClass.h>
+#include <MouseClass.h>
+#include <SidebarClass.h>
 #include <Unsorted.h>
+#include <Utilities/Debug.h>
 
 bool ProductionQueue::IsActive()
 {
@@ -117,6 +120,13 @@ namespace
 				return true;
 
 		return false;
+	}
+
+	// HouseClass::Begin_Production(rtti, heap id, naval, forcemaybe).
+	ProdFailType BeginProduction(HouseClass* pHouse, AbstractType rtti, int heapId, bool naval, bool force)
+	{
+		using Fn = ProdFailType(__thiscall*)(HouseClass*, AbstractType, int, bool, bool);
+		return reinterpret_cast<Fn>(0x4FA350)(pHouse, rtti, heapId, naval, force);
 	}
 }
 
@@ -201,4 +211,70 @@ DEFINE_HOOK(0x6AAE08, SelectClass_Action_AbandonWhenSuspendPending, 0x5)
 	GET_STACK(const int, heapId, 0x14);
 
 	return HasPendingSuspend(rtti, heapId) ? Abandon : 0;
+}
+
+// FactoryClass::Begin_Production_From_Queue, which starts the next queued item once the factory is
+// empty. The original takes the item off the queue and passes it to Begin_Production. If that is
+// refused, the factory is left with nothing in production and the rest of the queue waiting, and
+// nothing starts it again: the only callers are Abandon_Production and Update_Factories, and the
+// latter only while something is in production. A PRODUCE clicked afterwards just joins the queue,
+// because FactoryClass::Set only starts an item when the queue is empty.
+//
+// Refusals happen when the queued type can no longer be built. The common case is a BuildLimit
+// reached after the item was queued, for example by free miners from new refineries: the hardened
+// build's PRODUCE check (Private, 0x4FA35D) refuses it as illegal. Drop the refused item and start
+// the next one instead.
+//
+// Applies in every game: it only acts on a refusal, which leaves the queue dead otherwise.
+DEFINE_HOOK(0x4CA5A0, FactoryClass_StartFromQueue_SkipRefused, 0x7)
+{
+	enum { Return = 0x4CA611 };
+
+	GET(FactoryClass* const, pFactory, ECX);
+
+	// The original's conditions.
+	if (pFactory->QueuedObjects.Count <= 0 || pFactory->Object
+		|| (pFactory->Production.Rate && !pFactory->IsSuspended))
+	{
+		return Return;
+	}
+
+	auto* const pHouse = pFactory->Owner;
+	TechnoTypeClass* pRefused = nullptr;
+
+	while (pFactory->QueuedObjects.Count > 0)
+	{
+		auto* const pType = pFactory->QueuedObjects[0];
+		pFactory->QueuedObjects.RemoveItem(0);
+
+		const int heapId = pType->GetArrayIndex();
+		if (heapId < 0)
+			continue;
+
+		// Begin_Production deletes the factory when it fails with the queue empty, so after the
+		// last item pFactory must not be touched again.
+		const bool wasLast = pFactory->QueuedObjects.Count == 0;
+		const auto result = BeginProduction(pHouse, pType->WhatAmI(), heapId, pType->Naval, true);
+
+		if (result == ProdFailType::OK)
+			break;
+
+		Debug::Log("[ProductionQueue] frame %d: house %d's queued %s was refused (%d); %s\n",
+			Unsorted::CurrentFrame, pHouse->ArrayIndex, pType->ID, static_cast<int>(result),
+			wasLast ? "the queue is now empty" : "starting the next queued item");
+
+		pRefused = pType;
+
+		if (wasLast || pFactory->Object)
+			break;
+	}
+
+	// The cameo's queue count changed without anything starting for it.
+	if (pRefused && pHouse == HouseClass::CurrentPlayer)
+	{
+		MouseClass::Instance.RepaintSidebar(
+			SidebarClass::GetObjectTabIdx(pRefused->WhatAmI(), pRefused->GetArrayIndex(), 0));
+	}
+
+	return Return;
 }
