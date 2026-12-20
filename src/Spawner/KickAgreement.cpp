@@ -43,6 +43,9 @@
 // remove it like a player gone silent. Its asking may still reach the others, so a player leaves
 // only on a decision to remove it, not on being asked about, and a decision that stalls leaves the
 // others to ask the deputy.
+// One that has heard nobody but the player it would remove for LongSilentMs doesn't start a decision
+// at all: it removes everyone alone straight away. And a player told of a cutoff below the frame it
+// executed, while it still hears the one named, refuses it: the one deciding never got its answer.
 // Any other player that hears nobody asks the master to remove someone everyone else hears, and then
 // can't answer: the master removes that player instead. Its asking still arrives once the others
 // have removed it, and is ignored. When its asking comes to nothing it too removes everyone alone.
@@ -265,6 +268,20 @@ namespace
 		for (int i = 1; i < players.Count; i++)
 		{
 			if (players[i] != nullptr && Heard_Recently(players[i]->HouseIndex))
+				return true;
+		}
+		return false;
+	}
+
+	// Whether any player other than this one and the given house has been heard from in the last
+	// LongSilentMs: the same measure that decides who a decision asks how far it got.
+	bool Hears_Anyone_But(int house)
+	{
+		auto& ipx = IPXManagerClass::Instance;
+		for (int i = 0; i < static_cast<int>(ipx.NumConnections); i++)
+		{
+			const int other = ipx.Connection[i] ? ipx.Connection[i]->ID : -1;
+			if (other >= 0 && other < MaxPlayers && other != house && Silent_Ms(other) < LongSilentMs)
 				return true;
 		}
 		return false;
@@ -680,6 +697,20 @@ namespace
 	void Start_Decision(int target, int requester = -1, bool by_vote = false)
 	{
 		Reset_Decision();
+
+		// A decision asks only the players heard from lately. A player that hears none of them would
+		// decide on its own frame alone, and the others, who still get its packets, would remove
+		// players they hear: one player whose incoming traffic died took the deputy's place, removed
+		// the master, then everyone else one by one. Hearing nobody makes this player the one cut
+		// off, so it removes everyone here, at the next Call_Back (this can run inside the wait).
+		if (!Hears_Anyone_But(target))
+		{
+			Debug::Log("[KickAgreement] Not removing house %d: nobody else has been heard for %u s, so this "
+				"player is the one cut off; removing everyone here.\n", target, static_cast<unsigned>(LongSilentMs / 1000));
+			RemoveEveryone = true;
+			return;
+		}
+
 		Decision.Active = true;
 		Decision.ID = NextDecisionID++;
 		Decision.Master = Me();
@@ -1136,7 +1167,25 @@ bool KickAgreement::Handle_Global_Packet(const ExtGlobalPacketType* packet, cons
 		}
 
 		if (Me() != kick.MasterID && Valid_House(kick.TargetID) && Join(*packet) && !Decision.Committed)
+		{
+			// The cutoff is the furthest anyone said it got, so one below the frame this player
+			// executed means its answer never reached the one deciding. While this player still hears
+			// the player named, it is the one deciding that can't hear: a player whose incoming
+			// traffic died decided on its own frame and removed players everyone else heard. This
+			// player stays out of it; if the one deciding has stopped, its own wait asks the master
+			// to remove that one instead.
+			if (kick.Frame < Decision.MyExecuted && Heard_Recently(kick.TargetID))
+			{
+				Debug::Log("[KickAgreement] Decision %d: refusing house %d's removal of house %d. Its orders would "
+					"count up to frame %d, but this player executed frame %d and still hears house %d.\n",
+					kick.DecisionID, kick.MasterID, kick.TargetID, kick.Frame, Decision.MyExecuted, kick.TargetID);
+				Note_Cancelled(kick.MasterID, kick.DecisionID);
+				Reset_Decision();
+				break;
+			}
+
 			On_Commit(kick.Frame, kick.FirstFrame, kick.SourceID);
+		}
 		break;
 
 	case EXT_NET_KICK_EVENTS:
