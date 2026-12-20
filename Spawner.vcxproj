@@ -62,6 +62,17 @@
     <ClCompile Include="$(ThisDir)\src\Misc\PendingToggles.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SaveLoad.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.TypeSelect.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MouseInterval.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WaveDrawing.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SellOnWall.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SpawnedCommands.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.DeployedInfantryDamage.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.TreeCellInfantryOwner.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ParasiteLocation.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.TunnelOwnerChange.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WallUntargetable.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ChronoNoRoom.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.OffMapCrash.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\CopyProtection.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\DisableEdgeScrolling.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\DisableSaveLoad.cpp" />
