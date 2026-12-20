@@ -51,6 +51,12 @@
 //                      the edges are black. Each overlay's request lasts until it changes it or
 //                      disconnects; with several, a part is hidden if any asks, and an edge kept as
 //                      far as the furthest asks. The streamer's hotkeys can still show a part.
+//   {"type":"hide", "minimap": true, "minimapCorner": "topRight", "minimapSize": 0.15}
+//                      with the sidebar hidden, the radar kept on the battlefield as a minimap, in
+//                      a corner (topLeft, topRight, bottomLeft or bottomRight) and as wide as a share
+//                      of the screen's width (0 is the radar's own size, up to 0.5); left out, the
+//                      streamer's own corner and size. Shown while any overlay asks, at the corner
+//                      and size of the one that asked last; the streamer's hotkey can still hide it.
 // The state also says what is on the screen: "screen" is "game", "menu" (an in-game dialog open - the
 // game goes on behind it) or "paused" (replay playback paused), and "over" is true once one side is
 // left. When the game ends the feed sends, unasked, {"type":"screen", "screen": "score"} - the score
@@ -709,6 +715,7 @@ namespace StreamerFeed
 
 		// What each overlay asked to have hidden and kept free; the screen does what all ask.
 		std::map<int, HideInterface::OverlayRequest> HideRequests;
+		int MinimapAsker = -1; // the overlay that last asked for the minimap, whose corner and size are used
 
 		void ApplyHideRequests()
 		{
@@ -721,6 +728,20 @@ namespace StreamerFeed
 				all.Top = std::max(all.Top, request.Top);
 				all.Right = std::max(all.Right, request.Right);
 				all.Bottom = std::max(all.Bottom, request.Bottom);
+				all.Minimap = all.Minimap || request.Minimap;
+			}
+
+			// The corner and size of the overlay that asked last, or of any still asking.
+			auto asker = HideRequests.find(MinimapAsker);
+			if (asker == HideRequests.end() || !asker->second.Minimap)
+			{
+				asker = std::find_if(HideRequests.begin(), HideRequests.end(),
+					[](const auto& entry) { return entry.second.Minimap; });
+			}
+			if (asker != HideRequests.end())
+			{
+				all.MinimapCorner = asker->second.MinimapCorner;
+				all.MinimapSize = asker->second.MinimapSize;
 			}
 
 			HideInterface::SetOverlayRequest(all);
@@ -780,6 +801,23 @@ namespace StreamerFeed
 				keep("keepTop", request.Top);
 				keep("keepRight", request.Right);
 				keep("keepBottom", request.Bottom);
+
+				bool minimap;
+				if (Streamer::JsonBool(message.Text, "minimap", minimap))
+				{
+					request.Minimap = minimap;
+					if (minimap)
+						MinimapAsker = message.Client;
+				}
+
+				std::string corner;
+				if (Streamer::JsonString(message.Text, "minimapCorner", corner))
+					request.MinimapCorner = HideInterface::ParseCorner(corner.c_str());
+
+				double size;
+				if (Streamer::JsonNumber(message.Text, "minimapSize", size))
+					request.MinimapSize = std::clamp(size, 0.0, 0.5);
+
 				ApplyHideRequests();
 			}
 		}

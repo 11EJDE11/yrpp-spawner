@@ -89,6 +89,25 @@ namespace Commands
 
 			virtual void Execute(WWKey) const override { HideInterface::Toggle(HideInterface::Part::Timers); }
 		};
+
+		class ToggleMinimapCommandClass : public CommandClass
+		{
+		public:
+			virtual const char* GetName() const override { return "ToggleMinimap"; }
+
+			virtual const wchar_t* GetUIName() const override
+				{ return StringTable::TryFetchString("TXT_TOGGLE_MINIMAP", L"Show/Hide Minimap"); }
+
+			virtual const wchar_t* GetUICategory() const override { return InterfaceCategory(); }
+
+			virtual const wchar_t* GetUIDescription() const override
+			{
+				return StringTable::TryFetchString("TXT_TOGGLE_MINIMAP_DESC",
+					L"With the sidebar hidden, keeps the radar in a corner of the battlefield.");
+			}
+
+			virtual void Execute(WWKey) const override { HideInterface::ToggleMinimap(); }
+		};
 	}
 
 	void RegisterInterfaceCommands()
@@ -96,5 +115,6 @@ namespace Commands
 		MakeCommand<ToggleSidebarCommandClass>();
 		MakeCommand<ToggleBottomBarCommandClass>();
 		MakeCommand<ToggleSuperWeaponTimersCommandClass>();
+		MakeCommand<ToggleMinimapCommandClass>();
 	}
 }

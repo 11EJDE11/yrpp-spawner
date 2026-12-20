@@ -47,11 +47,39 @@ namespace HideInterface
 	// is hidden: the battlefield is drawn in what is left - showing less of the map, at the same
 	// size - and the edges are black, for an overlay to sit over without covering the game. (Not the
 	// left: the tactical view draws its cells as if it started at the screen's left edge.)
+	//
+	// An overlay can also ask for the minimap, and say where it goes and how big it is; while any
+	// overlay asks for it, the corner and size of the one that asked last are used.
 	struct OverlayRequest
 	{
 		bool Hide[3] {};
 		double Top = 0.0, Right = 0.0, Bottom = 0.0;
+		bool Minimap = false;
+		int MinimapCorner = -1;     // a Corner, or -1 for the streamer's own
+		double MinimapSize = -1.0;  // as ObserverMinimapSize, or below 0 for the streamer's own
 	};
 
 	void SetOverlayRequest(const OverlayRequest& request);
+
+	// With the sidebar hidden, the game's radar can stay on the screen as a minimap in a corner of the
+	// battlefield, over it: the same picture as the sidebar's radar, at any size. A left click or drag
+	// on it moves the view there, as on the radar. The streamer's own setting is in RA2MD.INI:
+	// ObserverMinimap, ObserverMinimapCorner (TopLeft, TopRight, BottomLeft or BottomRight) and
+	// ObserverMinimapSize, its width as a share of the screen's width (0 is the radar's own size).
+	enum class Corner
+	{
+		TopLeft,
+		TopRight,
+		BottomLeft,
+		BottomRight,
+	};
+
+	// Shown by the streamer's own setting or by an overlay - unless the streamer hid it by hand.
+	bool IsMinimapShown();
+
+	// The hotkey: shows or hides the minimap, as Toggle does a part.
+	void ToggleMinimap();
+
+	// A corner by name, as RA2MD.INI and the overlays give it; -1 if it is none.
+	int ParseCorner(const char* name);
 }
