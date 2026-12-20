@@ -185,7 +185,7 @@ bool FrameGate::AllCommandsSatisfied(TheirSync* peers, int* gapIndex)
 
 // Updates SafeThrough[peer] from one received FRAMEINFO/FRAMESYNC packet's own
 // Frame + cumulative CommandCount.
-void FrameGate::OnReceive(unsigned int theirEntry, const unsigned char* evBytes)
+void FrameGate::OnReceive(unsigned int theirEntry, const unsigned char* evBytes, int sent)
 {
 	InitOnce();
 	if (!Enabled || !evBytes)
@@ -215,7 +215,7 @@ void FrameGate::OnReceive(unsigned int theirEntry, const unsigned char* evBytes)
 
 	const int F = static_cast<int>(ev->Frame);
 
-	const int C = ev->FrameInfo.CommandCount;
+	const int C = sent;
 	const int recv = reinterpret_cast<const TheirSync*>(theirEntry)->CommandsReceived;
 
 
@@ -252,13 +252,34 @@ DEFINE_HOOK(0x6495D5, WaitForPlayers_FrameAwareGate, 0x7)
 	return Gapped;
 }
 
-// Feeds every received data/framesync packet to FrameGate::OnReceive so
-// SafeThrough stays current.
-DEFINE_HOOK(0x64A3F9, ProcessReceivePacket_FrameGateRecord, 0x9)
+int FrameGate::Unwrap_Count(int held, unsigned short count)
 {
-	GET(unsigned int, theirEntry, EBP);
+	// Counts only grow, and never by 32768 between two packets; a smaller one is an older packet.
+	const unsigned short ahead = static_cast<unsigned short>(count - static_cast<unsigned short>(held));
+	return ahead < 0x8000 ? held + ahead : held - static_cast<unsigned short>(static_cast<unsigned short>(held) - count);
+}
+
+// Every received data/framesync packet: keeps the sender's command count, and FrameGate's watermark.
+// The engine keeps the highest 16-bit count it has seen. Once a sender has sent 65536 commands its count
+// wraps to a small number that is never higher, so the held count stops there while the commands received
+// keep counting: from then on the command-count test always passes for that player, and a frame runs as
+// soon as its frame test does, without the rest of a frame's orders if a later packet comes first. Those
+// orders then arrive too late and are dropped on that machine only (a 122-unit move split over six packets,
+// the last lost and resent, desynced two players 70 minutes into an 8-player game).
+DEFINE_HOOK(0x64A3F9, ProcessReceivePacket_CommandCount, 0x9)
+{
+	enum { CountKept = 0x64A409 };
+
+	GET(TheirSync*, their, EBP);
 	GET(const unsigned char*, evBytes, EDI);
 
-	FrameGate::OnReceive(theirEntry, evBytes);
-	return 0;
+	const auto count = *reinterpret_cast<const unsigned short*>(evBytes + 0x0B);
+	const int sent = FrameGate::Unwrap_Count(their->CommandsSent, count);
+
+	FrameGate::OnReceive(reinterpret_cast<unsigned int>(their), evBytes, sent);
+
+	if (sent > their->CommandsSent)
+		their->CommandsSent = sent;
+
+	return CountKept;
 }
