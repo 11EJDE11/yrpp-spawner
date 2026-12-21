@@ -25,7 +25,7 @@
 // observer sidebar shows it. A player is sent only their own house, and of the others only what
 // everyone's screen shows: names, countries, colours, teams, who is defeated, and the superweapon
 // timers. Every client simulates the whole game, so anything more would hand a player the enemy's
-// hidden state.
+// hidden state. In a Quick Match every name is "Player", as the game shows them.
 //
 // Nothing is collected unless an overlay asks. On connecting it is sent a hello - the version, and
 // whether the view is an observer's or a player's - and then asks, sending JSON objects with a
@@ -222,6 +222,16 @@ namespace StreamerFeed
 			json.EndArray();
 		}
 
+		// A Quick Match (ladder) game hides who is playing: the game shows everyone as "Player"
+		// (Spawner/QuickMatch.cpp), and so does the feed.
+		const wchar_t* PlayerName(const HouseClass* pHouse)
+		{
+			if (Spawner::Enabled && Spawner::GetConfig()->QuickMatch)
+				return L"Player";
+
+			return pHouse->UIName;
+		}
+
 #pragma endregion Names
 
 #pragma region Messages
@@ -323,7 +333,7 @@ namespace StreamerFeed
 				const auto pHouse = player.House;
 				json.BeginObject();
 				json.Value("index", pHouse->ArrayIndex);
-				json.Value("name", pHouse->UIName);
+				json.Value("name", PlayerName(pHouse));
 				json.Value("country", pHouse->Type->ID);
 				json.Value("countryName", pHouse->Type->UIName);
 				json.Value("side", SideName(pHouse->Type->SideIndex));
@@ -356,7 +366,7 @@ namespace StreamerFeed
 			for (const auto pHouse : HouseClass::Array)
 			{
 				if (pHouse && pHouse->IsInitiallyObserver())
-					json.Value(nullptr, pHouse->UIName);
+					json.Value(nullptr, PlayerName(pHouse));
 			}
 			json.EndArray();
 
