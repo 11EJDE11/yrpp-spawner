@@ -43,6 +43,12 @@
 // send "I'm clear" once it stands off the factory, as for any other mission. The reply's follow-up
 // orders are skipped so the unit keeps the player's order.
 //
+// Not while the unit still has a stop queued (NavQueue): it then moves on by itself and lets go of
+// the factory when it does. A Chrono Miner told to dock while driving out keeps the refinery there;
+// it reaches its exit cell, and on the next frame the game takes the refinery from the queue and
+// chronoshifts it there. Letting go of the factory one frame earlier lost that step, and the miner
+// sat by the refinery in Move until its owner gave it a new order (ladder game 1192397, frame 4786).
+//
 // This changes what the game does, so every player needs it.
 DEFINE_HOOK(0x73A7E0, UnitClass_PerCellProcess_UntetherFromWarFactory, 0x5)
 {
@@ -60,6 +66,10 @@ DEFINE_HOOK(0x73A7E0, UnitClass_PerCellProcess_UntetherFromWarFactory, 0x5)
 
 	// With another object as its destination the game lets go itself.
 	if (abstract_cast<TechnoClass*>(pThis->Destination))
+		return 0;
+
+	// With a stop still queued it moves on by itself.
+	if (pThis->NavQueue.Count)
 		return 0;
 
 	if (MapClass::Instance.GetCellAt(pThis->Location)->GetBuilding() == pFactory)
