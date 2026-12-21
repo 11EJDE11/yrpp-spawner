@@ -57,7 +57,7 @@ public:
 	// theirEntry = &their[index]; ev = the packet header; sent = its command count, unwrapped (Unwrap_Count).
 	static void OnReceive(unsigned int theirEntry, const unsigned char* ev, int sent);
 
-	// A packet carries its sender's command count in 16 bits, so it wraps after 65535 commands. Extends it
-	// to the full count from the full count already held for that sender.
+	// Turns the 16-bit order count from a packet back into the player's full count, using the full
+	// count already held for that player.
 	static int Unwrap_Count(int held, unsigned short count);
 };

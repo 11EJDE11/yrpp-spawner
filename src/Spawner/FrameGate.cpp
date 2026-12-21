@@ -254,18 +254,21 @@ DEFINE_HOOK(0x6495D5, WaitForPlayers_FrameAwareGate, 0x7)
 
 int FrameGate::Unwrap_Count(int held, unsigned short count)
 {
-	// Counts only grow, and never by 32768 between two packets; a smaller one is an older packet.
+	// The count only goes up, and by far less than 32768 between packets: a small step forward from
+	// the held count is new, anything else is an older packet arriving late.
 	const unsigned short ahead = static_cast<unsigned short>(count - static_cast<unsigned short>(held));
 	return ahead < 0x8000 ? held + ahead : held - static_cast<unsigned short>(static_cast<unsigned short>(held) - count);
 }
 
-// Every received data/framesync packet: keeps the sender's command count, and FrameGate's watermark.
-// The engine keeps the highest 16-bit count it has seen. Once a sender has sent 65536 commands its count
-// wraps to a small number that is never higher, so the held count stops there while the commands received
-// keep counting: from then on the command-count test always passes for that player, and a frame runs as
-// soon as its frame test does, without the rest of a frame's orders if a later packet comes first. Those
-// orders then arrive too late and are dropped on that machine only (a 122-unit move split over six packets,
-// the last lost and resent, desynced two players 70 minutes into an 8-player game).
+// Each packet says how many orders its sender has sent so far. The game remembers the highest of
+// these numbers and won't run a frame until it has received that many orders from the player.
+// The number is only 16 bits, so after 65535 it starts again from 0. Every number after that is
+// lower than the remembered 65535, so the remembered number stops going up, while the count of
+// orders received keeps going up. The game then always thinks it has everything and stops waiting
+// for that player. Each machine runs the frame with whatever orders it has by then: where a packet
+// of a big order was lost and resent, the frame runs without it and the late orders are thrown
+// away, while machines that got it in time run them, so the games no longer match. The number is
+// turned back into the full count here, so a machine missing a packet waits for it again.
 DEFINE_HOOK(0x64A3F9, ProcessReceivePacket_CommandCount, 0x9)
 {
 	enum { CountKept = 0x64A409 };
