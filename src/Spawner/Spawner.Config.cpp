@@ -41,6 +41,7 @@ void SpawnerConfig::LoadFromINIFile(CCINIClass* pINI)
 		SuperWeapons       = pINI->ReadBool(pSettingsSection, "Superweapons", SuperWeapons);
 		BuildOffAlly       = pINI->ReadBool(pSettingsSection, "BuildOffAlly", BuildOffAlly);
 		GameSpeed          = pINI->ReadInteger(pSettingsSection, "GameSpeed", GameSpeed);
+		CampaignGameSpeed  = pINI->ReadInteger(pSettingsSection, "CampaignGameSpeed", CampaignGameSpeed);
 		MultiEngineer      = pINI->ReadBool(pSettingsSection, "MultiEngineer", MultiEngineer);
 		UnitCount          = pINI->ReadInteger(pSettingsSection, "UnitCount", UnitCount);
 		AIPlayers          = pINI->ReadInteger(pSettingsSection, "AIPlayers", AIPlayers);

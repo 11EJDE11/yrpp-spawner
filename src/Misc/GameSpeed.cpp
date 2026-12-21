@@ -62,9 +62,9 @@ DEFINE_HOOK(0x4E20BA, GameControlsDialog__Init_SetGameSpeedAvailability, 0x5)
 
 // SessionClass::Resume (0x69BAB0) runs when a game starts, after loading and after the in-game menu.
 // For a campaign it resets the speed to 30 FPS; Phobos replaces that value with its
-// CampaignDefaultGameSpeed at 0x69BAE7. With speed control on (always, for a campaign the spawner
-// starts), keep the player's speed instead: the one the client sent in spawn.ini, restored from the
-// save, or set with the slider.
+// CampaignDefaultGameSpeed at 0x69BAE7. With speed control on, keep the player's speed instead: the one
+// picked in the campaign window, restored from the save, or set with the slider. Until a campaign has
+// such a speed, reset it as the unmodified game does, so the last speed in RA2MD.INI isn't used.
 DEFINE_HOOK(0x69BAE2, SessionClass_Resume_PreserveCampaignGameSpeed, 0x5)
 {
 	enum { ResetSpeed = 0x69BAE7, SkipSpeedReset = 0x69BAF1 };
@@ -72,7 +72,10 @@ DEFINE_HOOK(0x69BAE2, SessionClass_Resume_PreserveCampaignGameSpeed, 0x5)
 	if (!SessionClass::IsCampaign())
 		return SkipSpeedReset;
 
-	if (Game::SpeedControl)
+	const bool resetUnknownSpeed = Spawner::ResetCampaignSpeed;
+	Spawner::ResetCampaignSpeed = false;
+
+	if (Game::SpeedControl && !resetUnknownSpeed)
 		return SkipSpeedReset;
 
 	return ResetSpeed;

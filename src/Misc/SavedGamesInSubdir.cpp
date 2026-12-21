@@ -309,7 +309,8 @@ DEFINE_HOOK(0x67D2E3, SaveGame_AdditionalInfoForClient, 0x6)
 		if (SessionClass::IsCampaign() && Spawner::GetConfig()->CustomMissionID)
 			WriteToStorage<CustomMissionID>(pStorage);
 
-		if (SessionClass::IsSingleplayer())
+		// A campaign's speed is kept only with speed control; the stream turns it back on at load.
+		if (SessionClass::IsSkirmish() || (SessionClass::IsCampaign() && Game::SpeedControl))
 			WriteToStorage<GameSpeed>(pStorage);
 	}
 
@@ -373,7 +374,13 @@ DEFINE_HOOK(0x67E6DA, LoadGame_AfterInit_RestoreGameSpeed, 0x6)
 		const int speed = *SavedGames::LoadedGameSpeed;
 		SavedGames::LoadedGameSpeed.reset();
 
-		if (SessionClass::IsSkirmish() || (SessionClass::IsCampaign() && Game::SpeedControl))
+		if (SessionClass::IsCampaign())
+		{
+			Game::SpeedControl = true;
+			Spawner::ResetCampaignSpeed = false;
+		}
+
+		if (SessionClass::IsSingleplayer())
 		{
 			GameOptionsClass::Instance.GameSpeed = speed;
 			GameModeOptionsClass::Instance.GameSpeed = speed;

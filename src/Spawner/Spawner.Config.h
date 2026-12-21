@@ -86,6 +86,8 @@ public:
 	bool SuperWeapons;
 	bool BuildOffAlly;
 	int  GameSpeed;
+	// The speed the player picked in the campaign window; -1 when the client didn't send one.
+	int  CampaignGameSpeed;
 	bool MultiEngineer;
 	int  UnitCount;
 	int  AIPlayers;
@@ -249,6 +251,7 @@ public:
 		, SuperWeapons { true }
 		, BuildOffAlly { false }
 		, GameSpeed { 0 }
+		, CampaignGameSpeed { -1 }
 		, MultiEngineer { false }
 		, UnitCount { 0 }
 		, AIPlayers { 0 }

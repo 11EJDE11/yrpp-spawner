@@ -35,6 +35,10 @@ public:
 	static int NextAutoSaveFrame;
 	static int NextAutoSaveNumber;
 
+	// Set while a campaign's speed is unknown: the client sent no CampaignGameSpeed and no save restored
+	// one. SessionClass::Resume then resets it to the campaign default even with speed control on.
+	static bool ResetCampaignSpeed;
+
 private:
 	static std::unique_ptr<SpawnerConfig> Config;
 
