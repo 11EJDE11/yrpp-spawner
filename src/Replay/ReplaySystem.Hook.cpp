@@ -658,6 +658,15 @@ DEFINE_HOOK(0x6924FC, ScrollClass_ClickInfo_ReplayClickThroughShroud, 0x12)
 	return (*pShrouded || *pFogged) ? HiddenCell : PickObject;
 }
 
+// The tooltip over a cell this player has not revealed: "Unrevealed Terrain". The whole map is on
+// screen, so what is really there is named instead.
+DEFINE_HOOK(0x4AE5E2, DisplayClass_HelpText_ReplayNoShroudText, 0x5)
+{
+	enum { NameWhatIsThere = 0x4AE600 };
+
+	return PlaybackWantsFullMapReveal() ? NameWhatIsThere : 0;
+}
+
 // The current player's radar is decided by its own power and radar buildings
 // (HouseClass_Radar_Update_CheckEligible, 0x508DF0), on the frame step, where spectator playback hides
 // the observer. So a spectator's minimap stayed off until the recording player built a radar. It is
