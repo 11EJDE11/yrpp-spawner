@@ -1105,6 +1105,30 @@ DEFINE_HOOK(0x653374, RadarClass_DrawIt_ObserverZoom, 0x5)
 	return 0x653379;
 }
 
+// What lies beside the battlefield or under it is found on the screen by the view's width: the radar is
+// the cursor's position less that width. Outside the drawing the view bounds hold the size drawn, so
+// zoomed a click on the radar landed beside its place, or missed the radar. These get the screen's
+// width instead. The radar's click still keeps the camera to the map with the size drawn, as it should.
+DEFINE_HOOK(0x653A3F, RadarClass_RTacticalClass_Action_ObserverZoom, 0x6)
+{
+	R->EBX(ScreenViewBounds().Width);
+	return 0x653A45;
+}
+
+// RadarClass::AI: the plain cursor over the radar.
+DEFINE_HOOK(0x65386B, RadarClass_AI_ObserverZoom, 0x6)
+{
+	R->EDX(ScreenViewBounds().Width);
+	return 0x653871;
+}
+
+// TabClass::AI: the plain cursor over the bottom bar.
+DEFINE_HOOK(0x6D06C7, TabClass_AI_ObserverZoom, 0x6)
+{
+	R->EDI(ScreenViewBounds().Width);
+	return 0x6D06CD;
+}
+
 // The wheel over the battlefield zooms, for observers; elsewhere - over the sidebar - it scrolls the
 // sidebar as it always did. The window procedure runs "SidebarUp" or "SidebarDown" for a notch.
 DEFINE_HOOK(0x7779AA, Main_Window_Proc_ObserverZoomWheel, 0x5)
