@@ -82,6 +82,9 @@ namespace ReplaySystem
 		// Walks the ladder by one rung: +1 faster, -1 slower. Does nothing outside playback.
 		void StepPlaybackSpeed(int direction);
 
+		// Back to the speed the game was recorded at.
+		void ResetPlaybackSpeed();
+
 		// Commits and draws whatever the viewer scrolled to during a paused frame, in place of the
 		// per-frame work that would normally do it.
 		void RenderPausedFrame();

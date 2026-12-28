@@ -446,6 +446,16 @@ namespace ReplaySystem
 			ReportPlaybackSpeed();
 		}
 
+		void ResetPlaybackSpeed()
+		{
+			if (!ReplayState.Playback || State.FrameRate == GetRecordedFPS())
+				return;
+
+			State.FrameRate = GetRecordedFPS();
+			State.NextFrameDue = 0.0;
+			ReportPlaybackSpeed();
+		}
+
 		void RenderPausedFrame()
 		{
 			if (!TacticalClass::Instance)
