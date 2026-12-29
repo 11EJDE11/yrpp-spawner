@@ -74,6 +74,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.TunnelOwnerChange.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.WallUntargetable.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ChronoNoRoom.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ChronoMapEdge.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.OffMapCrash.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MinerOreDepleted.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MinerWaitingCell.cpp" />
