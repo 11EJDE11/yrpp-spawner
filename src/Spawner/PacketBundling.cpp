@@ -45,15 +45,12 @@ namespace
 	// engine datagram is longer.
 	constexpr size_t MaxDatagram = 640;
 	// A CnCNet tunnel server receives into 1024 bytes (cncnet-server TunnelV2/V3), and a datagram that
-	// doesn't fit is lost. Tunnel::SendTo's header takes 4 bytes, and the hardened build adds a checksum
-	// (8 in all). With V3 tunnels the game sends to a local relay that adds the tunnel's own header on
-	// top: the client's V3 bridge puts 8 bytes in front of the game's datagram, and the quick match
-	// client widens the 4-byte header to 8. So up to 16 bytes (hardened) or 12 come on top of a bundle.
-#ifdef IS_HARDENED_VER
-	constexpr size_t MaxBundleBytes = 1024 - 16;
-#else
-	constexpr size_t MaxBundleBytes = 1024 - 12;
-#endif
+	// doesn't fit is lost or arrives cut short. Up to 18 bytes come on top of a bundle: Tunnel::SendTo's
+	// header (4), the hardened build's checksum (4), and the client's V3 bridge, which puts 8 bytes in
+	// front and a 2-byte sequence number at the end. A cut takes that number off, and the receiving
+	// bridge then reads game data as one, which can make it drop all that player sends from then on.
+	// The rest is spare, for what a client may add later.
+	constexpr size_t MaxBundleBytes = 1024 - 32;
 
 	// An engine datagram: uint32 CRC, then CommHeaderType.
 	constexpr size_t CrcBytes = 4;
