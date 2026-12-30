@@ -52,7 +52,7 @@
 // This changes what the game does, so every player needs it.
 DEFINE_HOOK(0x73A7E0, UnitClass_PerCellProcess_UntetherFromWarFactory, 0x5)
 {
-	enum { SkipUntether = 0x73ABD6 };
+	enum { SkipUntether = 0x73ABD6, NotInEnter = 0x73A818 };
 
 	GET(UnitClass* const, pThis, EBP);
 
@@ -61,7 +61,14 @@ DEFINE_HOOK(0x73A7E0, UnitClass_PerCellProcess_UntetherFromWarFactory, 0x5)
 
 	auto* const pFactory = abstract_cast<BuildingClass*>(pThis->GetNthLink(0));
 
-	if (!pFactory || !pFactory->Type->WeaponsFactory || pThis->Destination == pFactory)
+	if (!pFactory || !pFactory->Type->WeaponsFactory)
+		return 0;
+
+	// A later order has replaced Enter and starts once the unit stops: let go as for that mission.
+	if (pThis->IsTether && pThis->QueuedMission != Mission::None && pThis->QueuedMission != Mission::Enter)
+		return NotInEnter;
+
+	if (pThis->Destination == pFactory)
 		return 0;
 
 	// With another object as its destination the game lets go itself.
@@ -159,4 +166,82 @@ DEFINE_HOOK(0x4D8530, FootClass_EnterIdleMode_KeepSpeedOutOfWarFactory, 0x6)
 
 	return pThis->WhatAmI() == AbstractType::Unit && pThis->SpeedPercentage > 0.0
 		&& pThis->Locomotor->Get_Track_Number() == Track_OutOfWarFactory ? SkipSetSpeed : 0;
+}
+
+// The rule that orders wait in NavQueue until the unit is out of the war factory leaves out a unit
+// in Enter. So after an order to a depot, a bunker or anything else to enter, the next order was
+// carried out half way along the track out:
+// - A Move to a cell the unit can't reach was given up on every frame (0x4B0A36), but the empty
+//   destination was ignored (0x742E1F) as the unit was still leaving. It stood on the last cell of
+//   the factory and held it for the rest of the game.
+// - A second click on a busy depot made it drive onto the pad without being repaired.
+//
+// Fix: let the order wait if it replaces Enter, or is to a depot or bunker. Only for a unit that is
+// tethered: a ship being repaired at a naval yard is in contact with a factory too.
+DEFINE_HOOK(0x742D7D, UnitClass_AssignDestination_WaitWhileLeavingWarFactory, 0x7)
+{
+	enum { NotInEnter = 0x742D8A };
+
+	GET(UnitClass* const, pThis, EBP);
+	GET(BuildingClass* const, pTarget, EBX);
+
+	if (!pThis->IsTether)
+		return 0;
+
+	const bool replacesEnter = pThis->QueuedMission != Mission::None && pThis->QueuedMission != Mission::Enter;
+
+	return replacesEnter || (pTarget && (pTarget->Type->UnitRepair || pTarget->Type->Bunker)) ? NotInEnter : 0;
+}
+
+// A damaged unit left unrepaired on a service depot that was busy when it was sent there from a war
+// factory.
+//
+// The order waits in NavQueue until the unit is out, then idle mode takes it from there, but always
+// in Move (0x738A3E), and a depot only repairs a unit in Enter. A unit sent to a busy depot from
+// anywhere else waits near it until it is called in (QueueUpToEnter), but that needs Enter and no
+// contact with another building (0x741C4F-0x741DC7), and this unit still has the factory's.
+//
+// Fix: let go of the factory and take the order in Enter. The game's own code does the rest: the unit
+// docks, waits its turn, or stays where it is if the depot would refuse it.
+DEFINE_HOOK(0x738A2D, UnitClass_EnterIdleMode_QueuedDepotOrder, 0x7)
+{
+	enum { AfterNextStop = 0x738A34, Return = 0x738D21 };
+
+	GET(UnitClass* const, pThis, ESI);
+
+	const auto NextStopIsDepot = [pThis]()
+	{
+		if (pThis->Destination || !pThis->NavQueue.Count)
+			return false;
+
+		auto* const pTarget = abstract_cast<BuildingClass*>(pThis->NavQueue[0]);
+
+		if (!pTarget || (!pTarget->Type->UnitRepair && !pTarget->Type->Bunker))
+			return false;
+
+		auto* const pLink = pThis->GetNthLink(0);
+
+		if (!pLink)
+			return true;
+
+		auto* const pFactory = abstract_cast<BuildingClass*>(pLink);
+
+		return pFactory && pFactory->Type->WeaponsFactory && pThis->IsTether
+			&& MapClass::Instance.GetCellAt(pThis->Location)->GetBuilding() != pFactory;
+	};
+
+	const bool depot = NextStopIsDepot();
+
+	if (depot)
+	{
+		if (pThis->HasAnyLink())
+			pThis->SendToFirstLink(RadioCommand::NotifyUnloaded);
+
+		pThis->QueueMission(Mission::Enter, false);
+	}
+
+	// The replaced call: take the next stop from NavQueue.
+	reinterpret_cast<void(__thiscall*)(FootClass*)>(0x4DA030)(pThis);
+
+	return depot && (pThis->Destination || pThis->QueueUpToEnter) ? Return : AfterNextStop;
 }
