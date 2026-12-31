@@ -137,6 +137,7 @@ namespace ReplaySystem
 
 		void AbortReplaySystem()
 		{
+			Statistics::StopChunkSources();
 			ReplaySystem::Seek::OnPlaybackStopped();
 			ResetRuntimeFlagsForScenario();
 			ReplayState.File.Close();
@@ -1481,6 +1482,7 @@ namespace ReplaySystem
 
 			AbortReplaySystem();
 			ReplayState.Recording = true;
+			Statistics::StartChunkSources();
 
 			const auto* pConfig = GetConfig();
 			ReplayState.ShroudEnabled = pConfig ? pConfig->ReplayShroudEnabled : false;

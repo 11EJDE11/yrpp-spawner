@@ -36,6 +36,21 @@ namespace ReplaySystem::Statistics
 {
 	void Reset();
 
+	// Another part of the spawner may keep a chunk of its own in the section. Start is called when a
+	// recording starts, Stop when it ends, and Write in between, as the section is written: it appends
+	// the chunk's body, without tag and length. Register before the first recording.
+	struct ChunkSource
+	{
+		uint32_t Tag;
+		void (*Start)();
+		void (*Stop)();
+		void (*Write)(std::vector<unsigned char>& body);
+	};
+
+	void AddChunkSource(const ChunkSource& source);
+	void StartChunkSources();
+	void StopChunkSources();
+
 	// Called at the frame's hash site, every HouseStatsIntervalFrames, while recording.
 	void FillHouseStats(std::vector<Replay::HouseStatsSample>& samples);
 

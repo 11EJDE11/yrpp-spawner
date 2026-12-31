@@ -564,6 +564,30 @@ namespace ReplaySystem::Statistics
 		State = {};
 	}
 
+	// Inside a function, as sources register from static initialisers.
+	static std::vector<ChunkSource>& ChunkSources()
+	{
+		static std::vector<ChunkSource> sources;
+		return sources;
+	}
+
+	void AddChunkSource(const ChunkSource& source)
+	{
+		ChunkSources().push_back(source);
+	}
+
+	void StartChunkSources()
+	{
+		for (const auto& source : ChunkSources())
+			source.Start();
+	}
+
+	void StopChunkSources()
+	{
+		for (const auto& source : ChunkSources())
+			source.Stop();
+	}
+
 	void OnFrame(int frame)
 	{
 		if (State.OutOfSyncFrame < 0 && Game::Network::OutOfSync)
@@ -660,6 +684,13 @@ namespace ReplaySystem::Statistics
 		WriteHouses(out);
 		WriteGame(out);
 		WriteModules(out);
+
+		for (const auto& source : ChunkSources())
+		{
+			const size_t chunk = out.Begin(source.Tag);
+			source.Write(out.Bytes);
+			out.End(chunk);
+		}
 
 		if (!State.StatsPacket.empty())
 		{
