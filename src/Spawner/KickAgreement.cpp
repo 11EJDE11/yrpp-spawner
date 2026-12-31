@@ -356,13 +356,17 @@ namespace
 	// A player that is cut off removes the rest by itself. Those who still hear it would run its
 	// REMOVEPLAYER orders too, and remove a player they hear, so the orders are taken back out of
 	// what it sends and run here alone, on the frame Send_Packets would have given them (0x649E03).
+	// That is only called on multiples of FrameSendRate, and orders only run on those (0x647F36), but
+	// Call_Back can get here between them: an order for a frame in between is dropped as too late.
 	// Once it hears someone again, its removals are agreed ones and go out like everyone's.
 	void Keep_Removals_Local()
 	{
 		if (!CutOff || Heard_Anyone())
 			return;
 
-		const int frame = Unsorted::CurrentFrame + Game::Network::MaxAhead;
+		const int rate = (std::max)(static_cast<int>(Game::Network::FrameSendRate), 1);
+		const int send_frame = (Unsorted::CurrentFrame + rate - 1) / rate * rate;
+		const int frame = send_frame + Game::Network::MaxAhead;
 		const char me = static_cast<char>(Me());
 		Remove_From(EventClass::OutList, [frame, me](const EventClass& queued)
 		{
