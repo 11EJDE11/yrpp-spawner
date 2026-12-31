@@ -50,6 +50,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.StuckCheckHeadOn.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.FreedSlavesOwner.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.DefeatedGapShroud.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.LateSurrender.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.GroupCellAction.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.MirageInsignia.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\LocalOptionsMenu.cpp" />
