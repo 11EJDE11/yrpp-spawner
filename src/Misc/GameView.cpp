@@ -27,6 +27,8 @@
 #include <Unsorted.h>
 #include <TacticalClass.h>
 
+#include <Windows.h>
+
 namespace GameView
 {
 	DSurface* CreateSurface(int width, int height)
@@ -49,6 +51,11 @@ namespace GameView
 
 	void ResizeBuffers(const RectangleStruct& view)
 	{
+		// The mouse cursor is drawn on a thread of its own, through the Z buffer: it is kept out, as the
+		// engine keeps it out, while the buffers are replaced. Otherwise it can draw with one just freed.
+		const HANDLE mouseMutex = *reinterpret_cast<HANDLE*>(0xB78168);
+		const DWORD wait = WaitForSingleObject(mouseMutex, 10000);
+
 		if (auto& pZ = ZBuffer::Instance)
 		{
 			pZ->ReleaseSurface();
@@ -68,6 +75,9 @@ namespace GameView
 		}
 
 		ABuffer::Instance = GameCreate<ABuffer>(view);
+
+		if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
+			ReleaseMutex(mouseMutex);
 	}
 
 	bool IsObserving()
