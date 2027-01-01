@@ -143,21 +143,50 @@ namespace
 		return pixel;
 	}
 
-	// The planning drawing's line: two pixels wide, dashed and moving like the game's own (0x63D810).
-	void DrawRouteLine(const Point2D& from, const Point2D& to, int color)
+	// The game draws every route twice: first the outlines of all of them (0x63B0A0), then the coloured
+	// lines on top (0x63B150).
+	enum class DrawPass
+	{
+		Outline,
+		Color,
+	};
+
+	// A route's line: a solid outline (0x63D910) under a dashed and moving coloured line two pixels
+	// narrower (0x63D960). The game's width is 4, or 3 for the first line of a unit that is busy.
+	constexpr int RouteWidth = 4;
+	constexpr int BusyRouteWidth = 3;
+
+	void DrawRouteLine(const Point2D& from, const Point2D& to, int width, int color, DrawPass pass)
 	{
 		using DrawPatternLine = bool(__fastcall*)(int offset, int color, int x, int y, Point2D end, bool dashed);
 		const auto draw = reinterpret_cast<DrawPatternLine>(0x63D810);
 
-		for (int offset = 0; offset <= 1; ++offset)
-			draw(offset, color, from.X, from.Y, to, true);
+		const bool isOutline = pass == DrawPass::Outline;
+		const int lines = isOutline ? width : width - 2;
+		const int last = lines / 2;
+		for (int offset = last - lines + 1; offset <= last; ++offset)
+			draw(offset, color, from.X, from.Y, to, !isOutline);
 	}
 
-	// A route node's square, as the game draws it (0x635490).
-	void DrawNode(const Point2D& at, int color)
+	// A square with its outline: a route node (0x635350, 0x635490) has radius 4, the start of a unit's
+	// first line (0x63D400, 0x63D480) radius 3.
+	void DrawSquare(const Point2D& at, int radius, int color, DrawPass pass)
 	{
-		RectangleStruct rect { at.X - 3, at.Y - 3, 6, 6 };
+		if (pass == DrawPass::Outline)
+		{
+			RectangleStruct rect { at.X - radius, at.Y - radius, radius * 2, radius * 2 };
+			DSurface::Composite->DrawRectEx(&DSurface::ViewBounds, &rect, color);
+			return;
+		}
+
+		RectangleStruct rect { at.X - radius + 1, at.Y - radius + 1, radius * 2 - 2, radius * 2 - 2 };
 		DSurface::Composite->FillRectEx(&DSurface::ViewBounds, &rect, color);
+	}
+
+	// The outline's colour: white for a selected unit, or one in the node under the cursor, else black.
+	int OutlineColor(const TechnoClass* pTechno)
+	{
+		return reinterpret_cast<int(__fastcall*)(const TechnoClass*)>(0x63D0F0)(pTechno);
 	}
 
 	// The route colour: the house's laser colour 80/256 of the way to black (0x63D070, as 0x63BEF7 and
@@ -257,6 +286,45 @@ namespace
 
 		*pEnd = pTechno->GetCoords();
 		return true;
+	}
+
+	// Where the first line of a unit's route starts, as the game draws it (0x63B550, 0x63BE60): at the
+	// unit, or for a busy one at what it is moving to or attacking. The game draws the line from the unit
+	// to there itself.
+	struct RouteStart
+	{
+		CoordStruct Location;
+		int Width;
+		bool HasLine; // The game draws no first line for some units, only the node.
+	};
+
+	RouteStart GetRouteStart(TechnoClass* pTechno)
+	{
+		RouteStart start { pTechno->GetCoords(), RouteWidth, true };
+
+		// Waiting for its next planned order.
+		if (pTechno->PlanningToken
+			&& (pTechno->CurrentMission == Mission::Wait || pTechno->QueuedMission == Mission::Wait))
+		{
+			start.HasLine = false;
+			return start;
+		}
+
+		// 0x63BE10: in Area Guard with nowhere to go and no target.
+		const auto isIdleInAreaGuard = reinterpret_cast<bool(__fastcall*)(const TechnoClass*)>(0x63BE10);
+		if (pTechno->GetCurrentMission() == Mission::Guard || isIdleInAreaGuard(pTechno))
+			return start;
+
+		// In limbo, or on an attack-move or the like with a target found on the way.
+		if (pTechno->InLimbo || pTechno->HaveAttackMoveTarget())
+		{
+			start.HasLine = false;
+			return start;
+		}
+
+		pTechno->GetAttackCoordinates(&start.Location);
+		start.Width = BusyRouteWidth;
+		return start;
 	}
 
 	// The node locations of a unit's route, real nodes first, then the previewed ones.
@@ -541,7 +609,7 @@ namespace
 		}
 	}
 
-	void DrawPending()
+	void DrawPending(DrawPass pass)
 	{
 		if (Pending.empty() || !PlanningNodeClass::IsPlanningModeActive())
 			return;
@@ -550,7 +618,7 @@ namespace
 		if (!pPlayer)
 			return;
 
-		const int color = RouteColor(pPlayer);
+		const int routeColor = RouteColor(pPlayer);
 
 		// Each unit's previews in click order, each starting where the one before ended.
 		std::vector<bool> drawn(Pending.size(), false);
@@ -564,6 +632,16 @@ namespace
 
 			CoordStruct from {};
 			const bool haveStart = pTechno && RouteEnd(pTechno, &from);
+			const int color = pass == DrawPass::Outline && pTechno ? OutlineColor(pTechno) : routeColor;
+
+			// The first line of a route without nodes so far.
+			bool isFirstLine = haveStart && (!pTechno->PlanningToken || pTechno->PlanningToken->PlanningNodes.Count <= 0);
+			RouteStart start { from, RouteWidth, true };
+			if (isFirstLine)
+			{
+				start = GetRouteStart(pTechno);
+				from = start.Location;
+			}
 
 			for (size_t i = first; i < Pending.size(); ++i)
 			{
@@ -593,9 +671,19 @@ namespace
 
 				const auto fromPixel = ToPixel(from);
 				const auto toPixel = ToPixel(to);
-				DrawRouteLine(fromPixel, toPixel, color);
+				if (!isFirstLine)
+				{
+					DrawRouteLine(fromPixel, toPixel, RouteWidth, color, pass);
+				}
+				else if (start.HasLine)
+				{
+					DrawSquare(fromPixel, 3, color, pass);
+					DrawRouteLine(fromPixel, toPixel, start.Width, color, pass);
+				}
+
+				isFirstLine = false;
 				if (event.Type == EventType::MegaMission)
-					DrawNode(toPixel, color);
+					DrawSquare(toPixel, 4, color, pass);
 
 				from = to;
 			}
@@ -635,12 +723,20 @@ DEFINE_HOOK(0x638597, PlanningOrderAdded_SoundPlayedOnClick, 0x5)
 	return skip ? SkipSound : 0;
 }
 
+// The start of the routes' coloured pass, after all their outlines: the previews' outlines go under the
+// coloured lines too.
+DEFINE_HOOK(0x63B150, DrawRoutes_PlanningPreviewOutline, 0x5)
+{
+	DrawPending(DrawPass::Outline);
+	return 0;
+}
+
 // Tactical::Render, after the routes are drawn (0x6D46EA, 0x6D46EF) and before the units' action lines.
 // Held orders are sent from here too: it runs every frame, after the frame's orders have run.
 DEFINE_HOOK(0x6D46F4, TacticalRender_DrawPlanningPreview, 0x5)
 {
 	DropExpired();
 	SendHeldOrders();
-	DrawPending();
+	DrawPending(DrawPass::Color);
 	return 0;
 }
