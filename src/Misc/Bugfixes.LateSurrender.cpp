@@ -17,6 +17,8 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "Bugfixes.LateSurrender.h"
+
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
 #include <EventClass.h>
@@ -45,19 +47,19 @@
 //
 // This changes what the game does, so every player needs it.
 
-namespace
+bool LateSurrender::IsMatchDecided()
 {
-	bool IsMatchDecided()
+	for (const auto pHouse : HouseClass::Array)
 	{
-		for (const auto pHouse : HouseClass::Array)
-		{
-			if (pHouse->IsWinner || pHouse->IsLoser)
-				return true;
-		}
-
-		return false;
+		if (pHouse->IsWinner || pHouse->IsLoser)
+			return true;
 	}
 
+	return false;
+}
+
+namespace
+{
 	// DESTRUCT jumps straight here with ESI still the order. REMOVEPLAYER (0x4C7B73) runs into the same
 	// instructions with ESI the index of the house it removes, which is never a valid address.
 	bool IsSurrender(DWORD esi)
@@ -74,7 +76,7 @@ DEFINE_HOOK(0x4C7BDF, EventClass_Execute_Destruct_MatchDecided, 0x7)
 
 	GET(HouseClass* const, pHouse, EDI);
 
-	if (IsSurrender(R->ESI()) && IsMatchDecided())
+	if (IsSurrender(R->ESI()) && LateSurrender::IsMatchDecided())
 		Debug::Log("Ignoring the surrender of house %d: the match is already decided.\n", pHouse->ArrayIndex);
 	else
 		pHouse->FlagToDie();
