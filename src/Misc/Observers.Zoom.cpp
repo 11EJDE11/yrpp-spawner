@@ -48,6 +48,7 @@
 #include <windowsx.h>
 
 #include <GScreenClass.h>
+#include <ScenarioClass.h>
 #include <MapClass.h>
 #include <MessageListClass.h>
 #include <CommandClass.h>
@@ -146,8 +147,12 @@ namespace ObserverZoom
 			// Frames left out: a zoom to a new size redraws the whole battlefield once (20-70 ms), which
 			// says nothing of what the new size costs a frame. A fast scroll makes several, enough to
 			// pull a block under 63 with the game drawing every other frame in good time.
+			//
+			// So does each step of the map's light: a nuclear missile's flash is fourteen of them within a
+			// second, a Psychic Dominator's has one every nine frames, and the frames between are in good time.
 			constexpr int ResizeFrames = 2; // the frame that resized and the one after
 			int Settling = 0;
+			int Ambient = 0; // the map's light at the last frame
 		}
 
 		// A wheel zoom keeps the point of the battlefield under the cursor where it is: the cursor's
@@ -327,10 +332,17 @@ namespace ObserverZoom
 		{
 			using namespace Guard;
 
+			const int ambient = ScenarioClass::Instance->AmbientCurrent;
+			if (Ambient != ambient)
+			{
+				Ambient = ambient;
+				Settling = ResizeFrames;
+			}
+
 			if (ms >= 250) // a stall - a load, a seek, the window moved - not drawing
 				return;
 
-			if (Settling > 0) // the zoom's one-off redraw at a new size
+			if (Settling > 0) // a one-off redraw of everything: a new size, or new light
 			{
 				--Settling;
 				return;
