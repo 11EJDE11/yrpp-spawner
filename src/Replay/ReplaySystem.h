@@ -33,6 +33,9 @@ namespace ReplaySystem
 	bool IsPlaybackActive();
 	bool IsRecordingActive();
 
+	// Whether playback keeps the camera where the recording player had it.
+	bool IsFollowingRecordedCamera();
+
 	// For a frame queue that replaces Queue_AI_Multiplayer (V5): the three steps the recorder takes
 	// from inside it. CRC after Compute_Game_CRC, BeforeExecute once the frame's events are in the
 	// DoList, AfterExecute once Execute_DoList has run them.

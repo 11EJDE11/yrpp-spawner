@@ -30,6 +30,7 @@
 #include "ReplaySystem.Internal.h"
 
 #include <Spawner/Spawner.h>
+#include <Misc/Observers.Zoom.h>
 #include <Misc/ShroudTracker.h>
 #include <Misc/ShroudView.h>
 #include <Utilities/Debug.h>
@@ -1179,7 +1180,8 @@ namespace ReplaySystem
 				return;
 
 			auto* const pTactical = TacticalClass::Instance;
-			const Point2D& target = ReplayState.LockedViewportPos;
+			Point2D target = ReplayState.LockedViewportPos;
+			ObserverZoom::KeepToMap(target);
 
 			// Avoid forcing a full repaint when the viewport is already correct.
 			if (pTactical->TacticalCoord1.X == target.X && pTactical->TacticalCoord1.Y == target.Y)
@@ -1643,6 +1645,11 @@ void ReplaySystem::RecordIncome(HouseClass* pHouse, int amount, uintptr_t return
 bool ReplaySystem::IsPlaybackActive()
 {
 	return ReplayState.Playback;
+}
+
+bool ReplaySystem::IsFollowingRecordedCamera()
+{
+	return ReplayState.Playback && ReplayState.LockViewport && ReplayState.HasLockedViewportPos;
 }
 
 int ReplaySystem::GetViewPlayerIndex()

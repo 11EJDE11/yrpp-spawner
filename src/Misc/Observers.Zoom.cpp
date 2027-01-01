@@ -17,7 +17,7 @@
 *  along with this program.If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Zoom for observers - and for players in skirmish and campaign if [Options] SinglePlayerZoom is on:
+// Zoom for observers, in any replay, and for players in skirmish and campaign if [Options] SinglePlayerZoom is on:
 // the mouse wheel over the battlefield zooms in or out, a middle click goes back to the normal size.
 //
 // The game draws the battlefield into the composite surface over DSurface::ViewBounds, with a tile
@@ -41,6 +41,7 @@
 #include "GameView.h"
 
 #include <Main.h>
+#include <Replay/ReplaySystem.h>
 #include <Utilities/Macro.h>
 #include <Utilities/Debug.h>
 
@@ -167,11 +168,11 @@ namespace ObserverZoom
 
 #pragma region Game
 
-		// Observers always; players too in skirmish and campaign, with [Options] SinglePlayerZoom - never
-		// online, where what a player sees must stay the same for everyone.
+		// Observers always, and replays whoever's view they show; players too in skirmish and campaign, with
+		// [Options] SinglePlayerZoom - never online, where what a player sees must stay the same for everyone.
 		bool Allowed()
 		{
-			if (GameView::IsObserving())
+			if (GameView::IsObserving() || (ReplaySystem::IsPlaybackActive() && TacticalClass::Instance))
 				return true;
 
 			return Main::GetConfig()->SinglePlayerZoom && SessionClass::IsSingleplayer() && TacticalClass::Instance;
@@ -427,6 +428,10 @@ namespace ObserverZoom
 			// point dx screen pixels from the screen's centre is dx / Shown world pixels from the centre
 			// shown. That centre is kept to the map as for the size shown - not the size drawn, which is
 			// larger while the zoom animates and would hold it back from the map's edge.
+			// A replay that follows the recorded camera sets the centre itself: the zoom stays around it.
+			if (ReplaySystem::IsFollowingRecordedCamera())
+				Anchored = false;
+
 			const bool anchoring = Anchored;
 			double centreX = 0.0, centreY = 0.0;
 			if (anchoring)
@@ -1001,6 +1006,12 @@ namespace ObserverZoom
 	}
 
 	const RectangleStruct& ScreenViewBounds() { return ScreenView(); }
+
+	void KeepToMap(Point2D& centre)
+	{
+		if (Applied)
+			ClampToMap(centre);
+	}
 
 	void ScreenChanging()
 	{
