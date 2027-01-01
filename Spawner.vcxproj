@@ -60,6 +60,7 @@
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.ExceptionCatch.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.IsoMapPack5Limit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.LocalInterfaces.cpp" />
+    <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.OrderLimit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.SelectableLimit.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\Bugfixes.PlanningMode.cpp" />
     <ClCompile Include="$(ThisDir)\src\Misc\PlanningPreview.cpp" />
@@ -221,6 +222,7 @@
     <ClInclude Include="$(ThisDir)\src\Misc\AutoDeleteBeacons.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Bugfixes.Desyncs.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Bugfixes.LateSurrender.h" />
+    <ClInclude Include="$(ThisDir)\src\Misc\Bugfixes.OrderLimit.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\GameView.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\Observers.Zoom.h" />
     <ClInclude Include="$(ThisDir)\src\Misc\ShroudTracker.h" />
