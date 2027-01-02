@@ -1095,6 +1095,7 @@ V5Net::Stats V5Net::GetStats()
 	s.CommandsQueued = g_commandsQueued;
 	s.CommandsAcked = g_commandsAcked;
 	s.Unacked = (uint32_t)g_unacked.size();
+	s.OwnClosed = g_ownClosed;
 	s.ClosedThrough = g_closedThrough;
 	s.ServerFps = g_serverFps;
 	s.RelaySent = g_relaySent;

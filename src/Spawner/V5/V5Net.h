@@ -92,6 +92,7 @@ namespace V5Net
 		uint32_t CommandsQueued = 0;
 		uint32_t CommandsAcked = 0;
 		uint32_t Unacked = 0;
+		uint32_t OwnClosed = 0; // of CommandsQueued, those in the closed frames taken
 		int ClosedThrough = -1;
 		int ServerFps = 0;
 		uint32_t RelaySent = 0;

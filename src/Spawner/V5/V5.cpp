@@ -29,6 +29,7 @@ void SendStatisticsOnNetworkAbort(); // Spawner/Statistics.cpp
 #include <Spawner/ProtocolZero.h>
 #include <Spawner/RenderSkip.h>
 #include <Ext/Session/Body.h>
+#include <Misc/Bugfixes.OrderLimit.h>
 #include <UI/DesyncDialog.h>
 #include <Utilities/Debug.h>
 #include <Utilities/Macro.h>
@@ -189,6 +190,10 @@ namespace
 	std::vector<EventClass> g_heldForSwitch;
 	bool g_switched = false;
 
+	// How many commands this player had sent after its last batch of waiting orders (OrderLimit).
+	uint32_t g_waitingSentThrough = 0;
+	int g_waitingSentAt = 0;
+
 	// After the switch, the lockstep's FRAMESYNC keeps going out for a while, as Wait_To_Exit sends it at
 	// the end of a game: a player still a frame or two short of the switch needs one more from each of the
 	// others, and the lockstep never resends one (switch18: a lagging player lost RU -> BR's last four at
@@ -302,15 +307,16 @@ namespace
 		// The held orders were given before anything now in the OutList: they go first.
 		auto& outList = EventClass::OutList;
 		std::vector<EventClass> newer;
+		OrderLimit::TakeWaiting(newer);
 		for (int i = 0; i < outList.Count; ++i)
 			newer.push_back(outList[i]);
 		outList.Init();
 		for (auto& event : resent)
-			outList.Add(event);
+			OrderLimit::Add(event);
 		for (auto& event : g_heldForSwitch)
-			outList.Add(event);
+			OrderLimit::Add(event);
 		for (auto& event : newer)
-			outList.Add(event);
+			OrderLimit::Add(event);
 
 		Debug::Log("[V5] switched from the lockstep at frame %d: dropped %d of its queued events, %d orders kept for V5, %d sent again\n",
 			frame, dropped, (int)g_heldForSwitch.size(), (int)resent.size());
@@ -477,6 +483,34 @@ namespace
 			Debug::Log("[V5] sent blob: %d events, %d bytes, frame %d\n", packed, (int)blob.size(), (int)Unsorted::CurrentFrame);
 			V5Net::QueueCommand(std::move(blob));
 			++g_blobsSent;
+		}
+	}
+
+	// The next batch of waiting orders goes out once the last one is in closed frames. Sent sooner, the
+	// batches would fill the frames ahead and delay everyone's orders, a stop could land in the same frame
+	// as the move before it, and a house loses the orders past 256 in a frame.
+	void PackOutListAndWaiting()
+	{
+		// In case the count of closed orders is out of step with the stream: no batch waits for more frames than this.
+		constexpr int LongestWaitFrames = 60;
+
+		const auto sent = V5Net::GetStats();
+		const bool isAcked = sent.CommandsQueued - sent.Unacked >= g_waitingSentThrough;
+		const bool isClosed = sent.OwnClosed >= g_waitingSentThrough;
+		bool isMoreWaiting = false;
+
+		if (isClosed || (isAcked && sent.ClosedThrough - g_waitingSentAt >= LongestWaitFrames))
+			isMoreWaiting = OrderLimit::FillBatch(EventClass::MAX_EVENTS);
+		else
+			OrderLimit::HoldBack();
+
+		PackOutList();
+		OrderLimit::ReturnUnsent();
+
+		if (isMoreWaiting)
+		{
+			g_waitingSentThrough = V5Net::GetStats().CommandsQueued;
+			g_waitingSentAt = sent.ClosedThrough;
 		}
 	}
 
@@ -1285,6 +1319,7 @@ namespace
 		g_endReason.clear();
 		g_heldForSwitch.clear();
 		g_switched = false;
+		g_waitingSentThrough = 0;
 		g_tailUntil = 0;
 		g_dumped = false;
 		g_handledPauseId = -1;
@@ -1494,7 +1529,9 @@ void V5::BeforeSwitch()
 		return;
 
 	auto& outList = EventClass::OutList;
-	int kept = 0;
+	const size_t heldBefore = g_heldForSwitch.size();
+	OrderLimit::TakeWaiting(g_heldForSwitch);
+	int kept = (int)(g_heldForSwitch.size() - heldBefore);
 	for (int i = 0; i < outList.Count; ++i)
 	{
 		if (!IsLockstepBookkeeping(outList[i]))
@@ -1552,7 +1589,7 @@ void V5::QueueAI()
 	V5Net::ReportCrc(frame, EventClass::CurrentFrameCRC);
 
 	// Our commands go to the server only.
-	PackOutList();
+	PackOutListAndWaiting();
 
 	UpdatePerf();
 	const int closedBefore = V5Net::ClosedThrough();
