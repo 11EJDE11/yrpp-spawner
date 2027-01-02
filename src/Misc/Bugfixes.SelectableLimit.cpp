@@ -20,6 +20,9 @@
 #include <Utilities/Macro.h>
 #include <Utilities/Debug.h>
 #include <TacticalClass.h>
+#include <Unsorted.h>
+
+#include <cstring>
 
 // Raise the limit of units and buildings that can be selected on the screen
 
@@ -37,7 +40,6 @@ namespace SelectableLimit
 	constexpr DWORD OriginalCount = 500;
 	constexpr DWORD Count = 4096;
 
-	// Has to start zeroed: Detach (0x6DA560) goes through the whole array, not just the used part.
 	static TacticalSelectableStruct Array[Count] {};
 
 	constexpr DWORD EntrySize = sizeof(TacticalSelectableStruct);
@@ -178,6 +180,33 @@ DEFINE_HOOK(0x6BD7CB, WinMain_InitSelectableLimit, 0x5)
 		Debug::Log("Raised the limit of selectable objects on the screen to %d\n", SelectableLimit::Count);
 	else
 		Debug::Log("Another module changes selection, the limit of selectable objects on the screen is not raised\n");
+
+	return 0;
+}
+
+// Whenever an object goes away, the game looks for it in the whole array. Only look in the used part.
+DEFINE_HOOK(0x6DA569, TacticalClass_Detach_UsedSelectables, 0xA)
+{
+	enum { SkipLoop = 0x6DA57D };
+
+	GET(const ObjectClass*, pObject, ECX);
+	GET(TacticalSelectableStruct*, pSelectables, EAX); // whichever array is in use
+
+	for (int i = 0; i < TacticalClass::Instance->SelectableCount; ++i)
+	{
+		if (pSelectables[i].Object == pObject)
+			pSelectables[i].Object = nullptr;
+	}
+
+	return SkipLoop;
+}
+
+// The unused part can still point to objects that are gone. A loaded game brings its own count, which
+// would put them in use until the next redraw.
+DEFINE_HOOK(0x6851F0, ClearScenario_ClearSelectables, 0x5)
+{
+	std::memset(SelectableLimit::Array, 0, sizeof(SelectableLimit::Array));
+	std::memset(&Unsorted::TacticalSelectables, 0, sizeof(Unsorted::TacticalSelectables));
 
 	return 0;
 }
